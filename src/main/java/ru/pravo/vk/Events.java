@@ -103,15 +103,17 @@ public class Events {
         Dialog.State state = previous.equals("{}") ? Dialog.State.begin() : json.readValue(previous, Dialog.State.class);
         Instant now = clock.instant();
         Dialog.Plan plan = dialog.route(scope, state, message, now, answers.canClassify());
+        boolean skip = plan.view() == Dialog.View.SKIP;
+        String status = skip ? "SKIPPED" : "PREPARED";
         int id = db.sql("""
-                INSERT INTO inbound_event(scope,message_id,route,created_at)
-                VALUES (:scope,:mid,CAST(:route AS jsonb),:now) RETURNING delivery_id
+                INSERT INTO inbound_event(scope,message_id,route,created_at,status)
+                VALUES (:scope,:mid,CAST(:route AS jsonb),:now,:status) RETURNING delivery_id
                 """).param("scope", scope).param("mid", message.id()).param("route", json.writeValueAsString(plan))
-                .param("now", now.atOffset(ZoneOffset.UTC)).query(Integer.class).single();
-        if (!plan.classification()) {
+                .param("now", now.atOffset(ZoneOffset.UTC)).param("status", status).query(Integer.class).single();
+        if (!skip && !plan.classification()) {
             saveState(scope, plan.state());
         }
-        return new Prepared(id, plan, "PREPARED", false, now);
+        return new Prepared(id, plan, status, false, now);
     }
 
     private Prepared classify(String scope, VkMessage message, Prepared reservation) {

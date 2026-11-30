@@ -51,10 +51,16 @@ public class Dialog {
         HOME, MORE, RIGHTS, RISKS, EMPLOYER, AGE, VACANCY, ASK, QUIZZES, QUIZ, AFTER, FEEDBACK, CONTENT, CONTACTS, HELP
     }
 
+    private static final Map<String, Page> NAVIGATION = Map.of(
+            "menu", HOME, "more", MORE, "rights", RIGHTS, "risks", RISKS, "employer", EMPLOYER,
+            "ask", ASK, "contacts", CONTACTS, "help", HELP, "quizzes", QUIZZES, "first", CONTENT);
+
+    private record ButtonPress(String action, long revision) {}
+
     public enum View {
         WELCOME, MENU, MORE_TOPICS, RIGHTS_MENU, RISKS_MENU, EMPLOYER_CARD, AGE_PROMPT, AGE_AGAIN, VACANCY_PROMPT, VACANCY_TEXT,
         VACANCY_RESULT, ASK_PROMPT, MATERIAL, SIMPLE, AI, CLASSIFY_TOPIC, DANGER, CONTACT_INFO, HELP_TEXT, QUIZ_MENU, QUESTION, SCORE,
-        FINISHED, RATE, RATED, ALREADY_RATED, NO_VISIT, STALE, EMPTY, LONG, PRIVATE, UNKNOWN, UNKNOWN_AGAIN, OUTSIDE, NO_MATERIAL
+        FINISHED, RATE, RATED, ALREADY_RATED, NO_VISIT, STALE, SKIP, EMPTY, LONG, PRIVATE, UNKNOWN, UNKNOWN_AGAIN, OUTSIDE, NO_MATERIAL
     }
 
     public record State(long revision, Page page, Integer age, String focus, List<Ref> last,
@@ -109,7 +115,23 @@ public class Dialog {
 
     public Plan route(String scope, State state, VkMessage message, Instant now, boolean canClassify) {
         String text = message.text().length() > 3500 ? "" : Knowledge.normalize(message.text());
-        String action = message.payload() == null ? COMMANDS.get(text) : buttonAction(state, message.payload());
+        String action = COMMANDS.get(text);
+        if (message.payload() != null) {
+            var press = buttonPress(message.payload());
+            if (press == null || press.revision > state.revision) {
+                return unchanged(state, View.STALE);
+            }
+            boolean available = buttons(state).stream().anyMatch(button -> button.action().equals(press.action));
+            if (press.revision < state.revision) {
+                Page target = NAVIGATION.get(press.action);
+                if (!available || target == null || target == state.page) {
+                    return unchanged(state, View.SKIP);
+                }
+            } else if (!available) {
+                return unchanged(state, View.STALE);
+            }
+            action = press.action;
+        }
         if ("feedback".equals(action)) {
             Long visit = visits.forFeedback(scope).orElse(null);
             return plan(state.feedback(visit == null ? HOME : FEEDBACK, visit), visit == null ? View.NO_VISIT : View.RATE);
@@ -158,9 +180,6 @@ public class Dialog {
 
     private Plan decide(String scope, State state, VkMessage message, String text, String action, Long visit, Instant now,
                         boolean canClassify) {
-        if (message.payload() != null && action == null) {
-            return plan(state.move(HOME), View.STALE);
-        }
         if ("start".equals(action) || (state.revision == 0 && action == null && text.isBlank() && !message.hasAttachment()
                 && message.text().length() <= 3500)) {
             return plan(state.context(HOME, null, null, List.of(), 0), state.revision == 0 ? View.WELCOME : View.MENU);
@@ -363,15 +382,15 @@ public class Dialog {
                 attempt.complete() ? View.SCORE : View.QUESTION);
     }
 
-    private String buttonAction(State state, String payload) {
+    private ButtonPress buttonPress(String payload) {
         if (payload.length() > 255) {
             return null;
         }
         try {
             var node = json.readTree(payload);
             String action = node.path("a").asString("");
-            return node.path("r").asLong(-1) == state.revision
-                    && buttons(state).stream().anyMatch(b -> b.action().equals(action)) ? action : null;
+            long revision = node.path("r").asLong(-1);
+            return revision >= 0 && !action.isBlank() ? new ButtonPress(action, revision) : null;
         } catch (RuntimeException e) {
             return null;
         }
@@ -412,7 +431,8 @@ public class Dialog {
             case RATED -> "Спасибо, отзыв принят.";
             case ALREADY_RATED -> "Отзыв за это посещение уже принят.";
             case NO_VISIT -> "Отзыв можно оставить после завершения посещения. Кнопка «Завершить» есть в меню «Ещё».";
-            case STALE -> "Эта кнопка устарела. Выбери действие из текущего меню.";
+            case STALE -> "Эта кнопка недоступна на текущем шаге. Используй кнопки ниже.";
+            case SKIP -> throw new IllegalStateException("Skipped events do not have a reply");
             case EMPTY -> "Пришли текст вопроса или выбери кнопку.";
             case LONG -> "Текст слишком длинный. Сократи его до 3500 знаков, убери личные данные и отправь ещё раз.";
             case PRIVATE -> "Переформулируй вопрос без имени, ссылок, контактов и реквизитов. Достаточно описать, что произошло.";
@@ -522,6 +542,10 @@ public class Dialog {
 
     private static Plan plan(State state, View view) {
         return plan(state, view, null, null, List.of(), List.of(), false);
+    }
+
+    private static Plan unchanged(State state, View view) {
+        return new Plan(state, view, null, null, List.of(), List.of(), false, null);
     }
 
     private static Plan plan(State state, View view, String category, String version,

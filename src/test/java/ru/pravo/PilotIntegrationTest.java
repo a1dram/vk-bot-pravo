@@ -256,6 +256,23 @@ class PilotIntegrationTest {
     }
 
     @Test
+    void burstsOfOldNavigationButtonsProduceOneReplyAndKeepTheNewKeyboard() throws Exception {
+        var chat = new Chat(205);
+        chat.say("начать");
+        String oldRisks = chat.payload("risks");
+        chat.say("в меню");
+        Reply risks = chat.send("", oldRisks, false);
+        assertThat(risks.text()).contains("опасной схеме");
+        for (int repeat = 0; repeat < 4; repeat++) {
+            assertThat(chat.send("", oldRisks, false)).isNull();
+        }
+        assertThat(chat.last).isSameAs(risks);
+        assertThat(db.sql("SELECT count(*) FROM inbound_event WHERE status='SKIPPED'").query(Long.class).single()).isEqualTo(4);
+        assertThat(chat.send("", "{}", false).revision()).isEqualTo(risks.revision());
+        assertThat(chat.press("drop").text()).contains("Дропперство", "Источник:");
+    }
+
+    @Test
     void resumesQuizzesIgnoresOldButtonsAndExportsOneComparablePairAndFeedback() throws Exception {
         var chat = new Chat(24680);
         chat.say("начать");
@@ -263,7 +280,9 @@ class PilotIntegrationTest {
         chat.press("before");
         String previousButton = chat.payload("answer_contract");
         chat.press("answer_contract");
-        assertThat(chat.send("", previousButton, false).text()).contains("устарела");
+        Reply nextQuestion = chat.last;
+        assertThat(chat.send("", previousButton, false)).isNull();
+        assertThat(chat.last).isSameAs(nextQuestion);
         chat.handler = new Events(db, tx, json, clock, settings, dialog, answers, visits);
         chat.say("тестирование");
         assertThat(chat.press("before").text()).contains("Вопрос 2");
@@ -369,8 +388,9 @@ class PilotIntegrationTest {
         Reply press(String action) throws InterruptedException { return send("", payload(action), false); }
 
         Reply send(String text, String payload, boolean file) throws InterruptedException {
+            Reply previous = last;
             handler.handle(GROUP, new VkMessage(peer, ++counter, text, payload, file), (user, id, reply) -> last = reply);
-            return last;
+            return last == previous ? null : last;
         }
     }
 }
