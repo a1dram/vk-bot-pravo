@@ -1,0 +1,132 @@
+[
+  {
+    "question": "Первая подработка: нужен ли трудовой договор?",
+    "material": "first_job",
+    "contains": "экземпляр"
+  },
+  {
+    "question": "Мне не дали экземпляр договора",
+    "material": "first_job",
+    "contains": "договорённости"
+  },
+  {
+    "question": "Работаю неофициально, что делать?",
+    "material": "first_job",
+    "contains": "инспекцию",
+    "simple": true
+  },
+  {
+    "question": "Как проверить работодателя и вакансию?",
+    "material": "employer_check",
+    "contains": "ФНС"
+  },
+  {
+    "question": "Фирма требует залог за форму",
+    "material": "employer_check",
+    "contains": "перепроверить"
+  },
+  {
+    "question": "Продажа карты: оформи карту за деньги",
+    "material": "drop_safety",
+    "contains": "через твой счёт"
+  },
+  {
+    "question": "Перевести чужие деньги — дропперство?",
+    "material": "drop_safety",
+    "contains": "Не отдавай карту",
+    "simple": true
+  },
+  {
+    "question": "Курьер тайники и неизвестный свёрток",
+    "material": "courier_safety",
+    "contains": "прекрати общение"
+  },
+  {
+    "question": "Что грозит за уголовную ответственность по статье 187?",
+    "material": "legal_risk",
+    "contains": "УК РФ"
+  },
+  {
+    "question": "Когда не заплатили зарплату",
+    "material": "wages",
+    "contains": "полмесяца"
+  },
+  {
+    "question": "Мне не платят, кинули с деньгами",
+    "material": "wages",
+    "contains": "инспекцию",
+    "simple": false
+  },
+  {
+    "question": "Куда обратиться за консультацией юриста в Санкт-Петербурге?",
+    "material": "where_to_go",
+    "contains": "бесплатной юрпомощи"
+  },
+  {
+    "question": "Я выпускник детдома, где поддержка?",
+    "material": "care_leavers",
+    "contains": "Анна Помогает"
+  },
+  {
+    "question": "С какого возраста можно устроиться на работу?",
+    "clarify": "rights"
+  },
+  {
+    "question": "Сколько часов может длиться смена в каникулы?",
+    "clarify": "hours"
+  },
+  {
+    "question": "Разрешение родителей на работу",
+    "age": 14,
+    "material": "eligibility_14",
+    "contains": "письменное согласие"
+  },
+  {
+    "question": "Разрешение родителей на работу",
+    "age": 15,
+    "material": "eligibility_15",
+    "contains": "общее образование получено"
+  },
+  {
+    "question": "С какого возраста можно устроиться на работу?",
+    "age": 17,
+    "material": "eligibility_16",
+    "contains": "с 16 лет"
+  },
+  {
+    "question": "Возраст для работы",
+    "age": 20,
+    "material": "eligibility_18",
+    "contains": "общие гарантии"
+  },
+  {
+    "question": "Рабочее время в школьные каникулы",
+    "age": 14,
+    "material": "working_time_14",
+    "contains": "4 ч за смену"
+  },
+  {
+    "question": "Сколько часов в смену",
+    "age": 15,
+    "material": "working_time_15",
+    "contains": "5 ч за смену"
+  },
+  {
+    "question": "График смен в учебный год",
+    "age": 17,
+    "material": "working_time_16",
+    "contains": "17,5 ч"
+  },
+  {
+    "question": "Сколько часов длится рабочее время",
+    "age": 23,
+    "material": "working_time_18",
+    "contains": "40 часов"
+  },
+  {
+    "question": "Как испечь пирог с апельсинами?"
+  },
+  {
+    "question": "Абракурозник клюмпатый"
+  }
+]
