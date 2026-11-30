@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.stereotype.Service;
 import ru.pravo.ai.Answers;
 import ru.pravo.ai.Generator;
@@ -34,6 +35,17 @@ public class Dialog {
             Map.entry("тестирование", "quizzes"), Map.entry("задать вопрос", "ask"), Map.entry("мои права", "rights"),
             Map.entry("опасные схемы", "risks"), Map.entry("проверка работодателя", "employer"),
             Map.entry("правовая ответственность", "responsibility"));
+    private static final Map<String, String> TOPICS = Map.ofEntries(
+            Map.entry("first", "Первая подработка, трудовой договор и оформление"),
+            Map.entry("employer", "Проверка работодателя и условий вакансии"),
+            Map.entry("drop", "Дропперство, подозрительные переводы, чужие деньги, банковский счёт и карта"),
+            Map.entry("courier", "Вербовка на опасную курьерскую работу, неизвестные свёртки и тайники"),
+            Map.entry("rights", "Возраст и условия, при которых можно устроиться на работу"),
+            Map.entry("hours", "Рабочее время, смены, каникулы и совмещение с учёбой"),
+            Map.entry("pay", "Оплата труда, задержка зарплаты и нарушения трудовых прав"),
+            Map.entry("responsibility", "Правовые последствия и ответственность за опасный заработок"),
+            Map.entry("contacts", "Куда обратиться за консультацией и помощью в Санкт-Петербурге"),
+            Map.entry("orphans", "Помощь детям-сиротам и выпускникам детских домов"));
 
     public enum Page {
         HOME, MORE, RIGHTS, RISKS, EMPLOYER, AGE, VACANCY, ASK, QUIZZES, QUIZ, AFTER, FEEDBACK, CONTENT, CONTACTS, HELP
@@ -41,7 +53,7 @@ public class Dialog {
 
     public enum View {
         WELCOME, MENU, MORE_TOPICS, RIGHTS_MENU, RISKS_MENU, EMPLOYER_CARD, AGE_PROMPT, AGE_AGAIN, VACANCY_PROMPT, VACANCY_TEXT,
-        VACANCY_RESULT, ASK_PROMPT, MATERIAL, SIMPLE, AI, DANGER, CONTACT_INFO, HELP_TEXT, QUIZ_MENU, QUESTION, SCORE,
+        VACANCY_RESULT, ASK_PROMPT, MATERIAL, SIMPLE, AI, CLASSIFY_TOPIC, DANGER, CONTACT_INFO, HELP_TEXT, QUIZ_MENU, QUESTION, SCORE,
         FINISHED, RATE, RATED, ALREADY_RATED, NO_VISIT, STALE, EMPTY, LONG, PRIVATE, UNKNOWN, UNKNOWN_AGAIN, OUTSIDE, NO_MATERIAL
     }
 
@@ -77,6 +89,10 @@ public class Dialog {
         public boolean generation() {
             return view == View.AI || view == View.SIMPLE;
         }
+
+        public boolean classification() {
+            return view == View.CLASSIFY_TOPIC;
+        }
     }
 
     private final Knowledge knowledge;
@@ -91,7 +107,7 @@ public class Dialog {
         this.json = json;
     }
 
-    public Plan route(String scope, State state, VkMessage message, Instant now) {
+    public Plan route(String scope, State state, VkMessage message, Instant now, boolean canClassify) {
         String text = message.text().length() > 3500 ? "" : Knowledge.normalize(message.text());
         String action = message.payload() == null ? COMMANDS.get(text) : buttonAction(state, message.payload());
         if ("feedback".equals(action)) {
@@ -105,8 +121,18 @@ public class Dialog {
 
         boolean meaningful = action != null || (message.payload() == null && (message.text().length() > 3500
                 || text.codePoints().anyMatch(Character::isLetterOrDigit)));
-        Long visit = meaningful ? visits.touch(scope, now) : null;
-        Plan result = decide(scope, state, message, text, action, visit, now);
+        Long visit = action != null ? visits.touch(scope, now) : null;
+        Plan result = decide(scope, state, message, text, action, visit, now, canClassify);
+        if (result.classification()) {
+            return result;
+        }
+        if (meaningful && visit == null) {
+            visit = visits.touch(scope, now);
+        }
+        return record(result, visit, now, false);
+    }
+
+    private Plan record(Plan result, Long visit, Instant now, boolean classified) {
         if (visit != null) {
             if (result.category != null && !result.category.equals("unknown")) {
                 visits.record(visit, now, "topic", result.category);
@@ -122,15 +148,16 @@ public class Dialog {
             if (result.view == View.CONTACT_INFO) {
                 visits.record(visit, now, "contacts", "contacts");
             }
-            if (result.generation()) {
-                visits.record(visit, now, "ai", result.category);
+            if (result.generation() || classified) {
+                visits.record(visit, now, "ai", result.category == null ? "unknown" : result.category);
             }
         }
         return new Plan(result.state, result.view, result.category, result.version, result.signals,
                 result.terms, result.question, visit);
     }
 
-    private Plan decide(String scope, State state, VkMessage message, String text, String action, Long visit, Instant now) {
+    private Plan decide(String scope, State state, VkMessage message, String text, String action, Long visit, Instant now,
+                        boolean canClassify) {
         if (message.payload() != null && action == null) {
             return plan(state.move(HOME), View.STALE);
         }
@@ -156,7 +183,7 @@ public class Dialog {
         if (state.page == AGE && text.matches("[0-9]{1,3}(?: лет)?")) {
             return plan(state, View.AGE_AGAIN);
         }
-        return question(state, text);
+        return question(state, text, message.text(), canClassify);
     }
 
     private Plan action(String scope, State state, String action, long visit, Instant now) {
@@ -209,7 +236,10 @@ public class Dialog {
     }
 
     private Plan topic(State state, String topic, boolean question) {
-        Bundle bundle = knowledge.active();
+        return topic(state, knowledge.active(), topic, question);
+    }
+
+    private Plan topic(State state, Bundle bundle, String topic, boolean question) {
         List<Material> candidates = bundle.eligible(topic);
         if (candidates.isEmpty()) {
             return plan(state.move(HOME), View.NO_MATERIAL);
@@ -225,7 +255,7 @@ public class Dialog {
         return material(state, bundle, matches, topic, topic.equals("employer") ? View.EMPLOYER_CARD : View.MATERIAL, question, List.of(), List.of());
     }
 
-    private Plan question(State state, String text) {
+    private Plan question(State state, String text, String original, boolean canClassify) {
         List<String> danger = Input.dangerousTopics(text, Input.signals(text));
         if (!danger.isEmpty()) {
             Bundle bundle = knowledge.active();
@@ -248,13 +278,52 @@ public class Dialog {
                     result.ageTopic(), result.bundle().version(), List.of(), List.of(), true);
         }
         if (result.materials().isEmpty()) {
-            boolean first = state.misses == 0;
-            return plan(state.context(first ? ASK : HOME, age, null, List.of(), first ? 1 : 0),
-                    first ? View.UNKNOWN : View.UNKNOWN_AGAIN, "unknown", null, List.of(), List.of(), true);
+            State context = state.context(ASK, age, null, List.of(), state.misses);
+            if (canClassify && Input.privateForClassification(original)) {
+                return plan(context, View.PRIVATE, "unknown", null, List.of(), List.of(), true);
+            }
+            if (canClassify && !Input.classificationText(original).isBlank()) {
+                return new Plan(context, View.CLASSIFY_TOPIC, null, result.bundle().version(), List.of(), List.of(), true, null);
+            }
+            return unknown(context);
         }
         String topic = result.materials().getFirst().topic();
         State aged = state.context(ASK, age, topic, state.last, 0);
         return material(aged, result.bundle(), result.materials(), topic, View.AI, true, List.of(), Answers.safeTerms(text));
+    }
+
+    public static String classificationText(VkMessage message) {
+        return Input.classificationText(message.text());
+    }
+
+    public Map<String, String> classificationTopics(Plan pending) {
+        Map<String, String> topics = new TreeMap<>();
+        for (Material material : knowledge.version(pending.version).eligible(null)) {
+            if (TOPICS.containsKey(material.topic())) {
+                topics.put(material.topic(), TOPICS.get(material.topic()));
+            }
+        }
+        return topics;
+    }
+
+    public Plan resolveClassification(String scope, Plan pending, Generator.TopicResult decision, Instant now) {
+        State state = pending.state;
+        Plan resolved;
+        if (decision == null || decision.status() == Generator.TopicStatus.CLARIFY) {
+            resolved = unknown(state);
+        } else if (decision.status() == Generator.TopicStatus.OUTSIDE) {
+            resolved = plan(state.context(HOME, state.age, null, List.of(), 0), View.OUTSIDE,
+                    "unknown", null, List.of(), List.of(), true);
+        } else {
+            resolved = topic(state, knowledge.version(pending.version), decision.topic(), true);
+        }
+        return record(resolved, visits.touch(scope, now), now, true);
+    }
+
+    private static Plan unknown(State state) {
+        boolean first = state.misses == 0;
+        return plan(state.context(first ? ASK : HOME, state.age, null, List.of(), first ? 1 : 0),
+                first ? View.UNKNOWN : View.UNKNOWN_AGAIN, "unknown", null, List.of(), List.of(), true);
     }
 
     private Plan simple(State state) {
@@ -325,6 +394,7 @@ public class Dialog {
             case RISKS_MENU -> "Выбери, о какой опасной схеме хочешь узнать.";
             case EMPLOYER_CARD, MATERIAL -> cards(plan, fragments(plan), false);
             case SIMPLE, AI -> answer(plan, result);
+            case CLASSIFY_TOPIC -> throw new IllegalStateException("Topic classification is not resolved");
             case AGE_PROMPT -> "Сколько тебе полных лет? От возраста зависят правила. Можно нажать кнопку или написать число от 14 до 25.";
             case AGE_AGAIN -> "Укажи возраст от 14 до 25 лет или выбери кнопку. Дата рождения не нужна.";
             case VACANCY_PROMPT, VACANCY_TEXT -> "Вставь текст вакансии без имён, телефонов, ссылок и других личных данных. Скриншот или ссылку лучше заменить текстом.";

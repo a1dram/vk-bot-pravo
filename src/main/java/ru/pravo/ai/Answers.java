@@ -2,6 +2,8 @@ package ru.pravo.ai;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -50,6 +52,25 @@ public class Answers {
         } catch (OpenAiGenerator.Failure ex) {
             log.warn("event=llm_result status={} duration_ms={}", ex.getMessage(), (System.nanoTime() - start) / 1_000_000);
             return new Generator.Result(Generator.Status.NO_ANSWER, "", List.of());
+        }
+    }
+
+    public boolean canClassify() {
+        return generator instanceof OpenAiGenerator;
+    }
+
+    public Optional<Generator.TopicResult> classify(String question, Map<String, String> topics) {
+        if (!(generator instanceof OpenAiGenerator cloud) || question.isBlank() || topics.isEmpty()) {
+            return Optional.empty();
+        }
+        long start = System.nanoTime();
+        try {
+            var result = cloud.classify(question, topics);
+            log.info("event=llm_topic status={} duration_ms={}", result.status(), (System.nanoTime() - start) / 1_000_000);
+            return Optional.of(result);
+        } catch (OpenAiGenerator.Failure ex) {
+            log.warn("event=llm_topic status={} duration_ms={}", ex.getMessage(), (System.nanoTime() - start) / 1_000_000);
+            return Optional.empty();
         }
     }
 

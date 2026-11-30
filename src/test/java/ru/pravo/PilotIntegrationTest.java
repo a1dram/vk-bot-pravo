@@ -1,6 +1,8 @@
 package ru.pravo;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 import java.io.StringWriter;
 import java.time.Clock;
@@ -11,6 +13,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -152,6 +155,45 @@ class PilotIntegrationTest {
         assertThat(restarted.checkpoint(GROUP)).isEqualTo("12");
         assertThat(db.sql("SELECT status FROM inbound_event WHERE message_id=2").query(String.class).single()).isEqualTo("EXPIRED");
         assertThat(db.sql("SELECT gaps FROM vk_checkpoint").query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void classifiesUnmatchedQuestionsOnceAndKeepsOffTopicAndPrivateInputsOutOfGuidance(CapturedOutput logs) throws Exception {
+        assertThat(knowledge.search("отмыв денег", null).materials()).isEmpty();
+        Answers classifier = mock(Answers.class);
+        when(classifier.canClassify()).thenReturn(true);
+        when(classifier.classify(eq("отмыв денег"), anyMap()))
+                .thenReturn(Optional.of(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "drop")));
+        when(classifier.classify(eq("почему небо синее"), anyMap()))
+                .thenReturn(Optional.of(new Generator.TopicResult(Generator.TopicStatus.OUTSIDE, null)));
+        Events handler = new Events(db, tx, json, clock, settings, dialog, classifier, visits);
+        var message = new VkMessage(200, 1, "отмыв денег KontrollMarker42 999", null, false);
+        List<Integer> ids = new ArrayList<>();
+        assertThatThrownBy(() -> handler.handle(GROUP, message, (peer, id, reply) -> {
+            assertThat(reply.text()).contains("Дропперство", "Источник:", "Банк России");
+            ids.add(id);
+            throw new IllegalStateException("simulated crash after send");
+        })).hasMessage("simulated crash after send");
+        Events restarted = new Events(db, tx, json, clock, settings, dialog, classifier, visits);
+        restarted.handle(GROUP, message, (peer, id, reply) -> {
+            ids.add(id);
+            assertThat(reply.text()).contains("Дропперство", "Источник:");
+        });
+        assertThat(ids).containsExactly(ids.getFirst(), ids.getFirst());
+        assertThat(db.sql("SELECT count(*) FROM metric WHERE kind='ai' AND category='drop'").query(Long.class).single()).isEqualTo(1);
+
+        var chat = new Chat(201);
+        chat.handler = restarted;
+        assertThat(chat.say("Почему небо синее?").text()).contains("Я отвечаю на вопросы");
+        assertThat(chat.say("какой рецепт борща").text()).contains("Я отвечаю на вопросы");
+        assertThat(chat.say("Иван Иванов: отмыв денег").text()).contains("Переформулируй");
+        assertThat(chat.say("Отмыв денег, мой номер +7 999 334 22 17").text()).contains("Переформулируй");
+        verify(classifier).classify(eq("отмыв денег"), argThat(topics -> topics.containsKey("drop") && !topics.containsKey("unknown")));
+        verify(classifier).classify(eq("почему небо синее"), anyMap());
+        verify(classifier, times(2)).classify(anyString(), anyMap());
+        verify(classifier, never()).answer(anyList(), anyList(), anyBoolean());
+        String stored = db.sql("SELECT string_agg(route::text,' ') FROM inbound_event").query(String.class).single();
+        assertThat(stored + logs.getAll()).doesNotContain("отмыв денег", "KontrollMarker42", "Иванов", "334 22 17");
     }
 
     @Test

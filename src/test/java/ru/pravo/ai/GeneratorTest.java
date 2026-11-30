@@ -54,6 +54,26 @@ class GeneratorTest {
     }
 
     @Test
+    void selectsOnlyAnOfferedTopicAndAllowsAnOffTopicResult() {
+        var topics = Map.of("drop", "Подозрительные банковские переводы");
+        mock.expect(requestTo(ENDPOINT)).andExpect(request -> {
+            var body = json.readTree(((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsString());
+            assertThat(body.path("messages").path(0).path("content").asString()).hasSizeLessThan(1000);
+            var input = json.readTree(body.path("messages").path(1).path("content").asString());
+            assertThat(input.path("question").asString()).isEqualTo("отмыв денег");
+            assertThat(input.path("topics").path("drop").asString()).isEqualTo(topics.get("drop"));
+        }).andRespond(withSuccess(completion(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "drop")), MediaType.APPLICATION_JSON));
+        mock.expect(requestTo(ENDPOINT))
+                .andRespond(withSuccess(completion(new Generator.TopicResult(Generator.TopicStatus.OUTSIDE, null)), MediaType.APPLICATION_JSON));
+        mock.expect(requestTo(ENDPOINT))
+                .andRespond(withSuccess(completion(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "made_up")), MediaType.APPLICATION_JSON));
+        assertThat(client.classify("отмыв денег", topics)).isEqualTo(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "drop"));
+        assertThat(client.classify("почему небо синее", topics)).isEqualTo(new Generator.TopicResult(Generator.TopicStatus.OUTSIDE, null));
+        assertThatThrownBy(() -> client.classify("другой вопрос", topics)).hasMessage("llm_topic_format");
+        mock.verify();
+    }
+
+    @Test
     void classifiesUnavailableUnauthorizedAndMalformedResponses() {
         mock.expect(requestTo(ENDPOINT)).andRespond(withException(new SocketTimeoutException("private request")));
         mock.expect(requestTo(ENDPOINT)).andRespond(withStatus(HttpStatus.UNAUTHORIZED).body("private response"));
@@ -65,5 +85,10 @@ class GeneratorTest {
         assertThatThrownBy(() -> client.generate(request)).hasMessage("llm_http_429");
         assertThatThrownBy(() -> client.generate(request)).hasMessage("llm_transport_or_format");
         mock.verify();
+    }
+
+    private String completion(Generator.TopicResult result) {
+        return json.writeValueAsString(Map.of("choices", List.of(Map.of("message", Map.of(
+                "content", json.writeValueAsString(result))))));
     }
 }

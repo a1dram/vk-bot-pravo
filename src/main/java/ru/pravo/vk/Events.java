@@ -4,8 +4,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import javax.crypto.Mac;
@@ -31,7 +33,7 @@ public class Events {
     }
 
     private static final Logger log = LoggerFactory.getLogger(Events.class);
-    private record Prepared(int randomId, Dialog.Plan plan, String status, boolean generationClaimed) {}
+    private record Prepared(int randomId, Dialog.Plan plan, String status, boolean generationClaimed, Instant receivedAt) {}
     private record Cached(Instant expires, Generator.Result result) {}
 
     private final JdbcClient db;
@@ -61,7 +63,11 @@ public class Events {
     public void handle(long group, VkMessage message, Sender sender) throws InterruptedException {
         long start = System.nanoTime();
         String scope = pseudonym(group, message.peer());
-        var prepared = tx.execute(ignored -> prepare(scope, message));
+        var reservation = tx.execute(ignored -> prepare(scope, message));
+        if (reservation == null || !reservation.status.equals("PREPARED")) {
+            return;
+        }
+        var prepared = reservation.plan.classification() ? classify(scope, message, reservation) : reservation;
         if (prepared == null || !prepared.status.equals("PREPARED")) {
             return;
         }
@@ -85,12 +91,8 @@ public class Events {
 
     private Prepared prepare(String scope, VkMessage message) {
         db.sql("INSERT INTO actor(scope) VALUES (:scope) ON CONFLICT DO NOTHING").param("scope", scope).update();
-        String previous = db.sql("SELECT state::text FROM actor WHERE scope=:scope FOR UPDATE")
-                .param("scope", scope).query(String.class).single();
-        var existing = db.sql("""
-                SELECT delivery_id,route::text,status,generation_claimed FROM inbound_event WHERE scope=:scope AND message_id=:mid
-                """).param("scope", scope).param("mid", message.id()).query((rs, row) ->
-                new Prepared(rs.getInt(1), json.readValue(rs.getString(2), Dialog.Plan.class), rs.getString(3), rs.getBoolean(4))).optional();
+        String previous = lockState(scope);
+        var existing = findPrepared(scope, message.id());
         if (existing.isPresent()) {
             return existing.get();
         }
@@ -100,15 +102,60 @@ public class Events {
         }
         Dialog.State state = previous.equals("{}") ? Dialog.State.begin() : json.readValue(previous, Dialog.State.class);
         Instant now = clock.instant();
-        Dialog.Plan plan = dialog.route(scope, state, message, now);
+        Dialog.Plan plan = dialog.route(scope, state, message, now, answers.canClassify());
         int id = db.sql("""
                 INSERT INTO inbound_event(scope,message_id,route,created_at)
                 VALUES (:scope,:mid,CAST(:route AS jsonb),:now) RETURNING delivery_id
                 """).param("scope", scope).param("mid", message.id()).param("route", json.writeValueAsString(plan))
                 .param("now", now.atOffset(ZoneOffset.UTC)).query(Integer.class).single();
+        if (!plan.classification()) {
+            saveState(scope, plan.state());
+        }
+        return new Prepared(id, plan, "PREPARED", false, now);
+    }
+
+    private Prepared classify(String scope, VkMessage message, Prepared reservation) {
+        var decision = claimGeneration(reservation)
+                ? answers.classify(Dialog.classificationText(message), dialog.classificationTopics(reservation.plan)).orElse(null)
+                : null;
+        return tx.execute(ignored -> {
+            lockState(scope);
+            var current = findPrepared(scope, message.id()).orElseThrow();
+            if (!current.status.equals("PREPARED") || !current.plan.classification()) {
+                return current;
+            }
+            Dialog.Plan resolved = dialog.resolveClassification(scope, current.plan, decision, current.receivedAt);
+            db.sql("UPDATE inbound_event SET route=CAST(:route AS jsonb) WHERE delivery_id=:id")
+                    .param("route", json.writeValueAsString(resolved)).param("id", current.randomId).update();
+            saveState(scope, resolved.state());
+            return new Prepared(current.randomId, resolved, current.status, current.generationClaimed, current.receivedAt);
+        });
+    }
+
+    private String lockState(String scope) {
+        return db.sql("SELECT state::text FROM actor WHERE scope=:scope FOR UPDATE")
+                .param("scope", scope).query(String.class).single();
+    }
+
+    private void saveState(String scope, Dialog.State state) {
         db.sql("UPDATE actor SET state=CAST(:state AS jsonb) WHERE scope=:scope")
-                .param("scope", scope).param("state", json.writeValueAsString(plan.state())).update();
-        return new Prepared(id, plan, "PREPARED", false);
+                .param("scope", scope).param("state", json.writeValueAsString(state)).update();
+    }
+
+    private Optional<Prepared> findPrepared(String scope, long messageId) {
+        return db.sql("""
+                SELECT delivery_id,route::text,status,generation_claimed,created_at
+                FROM inbound_event WHERE scope=:scope AND message_id=:mid
+                """).param("scope", scope).param("mid", messageId).query((rs, row) ->
+                new Prepared(rs.getInt(1), json.readValue(rs.getString(2), Dialog.Plan.class), rs.getString(3),
+                        rs.getBoolean(4), rs.getObject(5, OffsetDateTime.class).toInstant())).optional();
+    }
+
+    private boolean claimGeneration(Prepared event) {
+        return !event.generationClaimed && db.sql("""
+                UPDATE inbound_event SET generation_claimed=true
+                WHERE delivery_id=:id AND NOT generation_claimed AND status='PREPARED'
+                """).param("id", event.randomId).update() == 1;
     }
 
     private Generator.Result generate(Prepared event) {
@@ -119,10 +166,7 @@ public class Events {
         if (cached != null && clock.instant().isBefore(cached.expires)) {
             return cached.result;
         }
-        if (event.generationClaimed || db.sql("""
-                UPDATE inbound_event SET generation_claimed=true
-                WHERE delivery_id=:id AND NOT generation_claimed AND status='PREPARED'
-                """).param("id", event.randomId).update() == 0) {
+        if (!claimGeneration(event)) {
             return null;
         }
         var result = answers.answer(dialog.fragments(event.plan), event.plan.terms(), event.plan.view() == Dialog.View.SIMPLE);
