@@ -214,14 +214,17 @@ class PilotIntegrationTest {
         when(classifier.classify(eq("как удалить закладки из браузера"), anyMap())).thenReturn(outside);
         when(classifier.classify(eq("какое наказание за дропперство"), anyMap()))
                 .thenReturn(Optional.of(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "responsibility")));
+        when(classifier.classify(eq("короче как деньги получать"), anyMap()))
+                .thenReturn(Optional.of(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "first")));
         var chat = new Chat(203);
         chat.handler = new Events(db, tx, json, clock, settings, dialog, classifier, visits);
         assertThat(chat.say("Карта неба").text()).contains("Я отвечаю на вопросы");
         assertThat(chat.say("Как удалить закладки из браузера?").text()).contains("Я отвечаю на вопросы");
         assertThat(chat.say("Какое наказание за дропперство?").text()).contains("Правовая ответственность", "Источник:");
+        assertThat(chat.say("короче как деньги получать").text()).contains("Первая подработка", "Источник:");
         assertThat(chat.say("Меня просят принимать переводы на мою карту").text()).contains("Дропперство", "Куда обратиться");
         assertThat(chat.say("Мне не заплатили за смену").text()).contains("Оплата", "Источник:");
-        verify(classifier, times(3)).classify(anyString(), anyMap());
+        verify(classifier, times(4)).classify(anyString(), anyMap());
         verify(classifier).answer(anyList(), anyList(), eq(false));
     }
 
