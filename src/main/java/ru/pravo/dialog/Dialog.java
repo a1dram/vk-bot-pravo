@@ -187,23 +187,21 @@ public class Dialog {
     }
 
     private Plan action(String scope, State state, String action, long visit, Instant now) {
-        if (action.startsWith("age_")) {
-            return age(state, Integer.parseInt(action.substring(4)));
-        }
         if (action.startsWith("answer_")) {
             var attempt = state.attempt;
             return quizzes.answer(scope, attempt.id(), attempt.next(), action.substring(7), now)
                     .map(advanced -> quiz(state, advanced)).orElseGet(() -> plan(state.move(QUIZZES), View.STALE));
         }
         return switch (action) {
+            case "age_14", "age_15", "age_16", "age_17", "age_18" -> age(state, Integer.parseInt(action.substring(4)));
+            case "age_rules" -> topic(state, "rights", false);
             case "menu" -> plan(state.context(HOME, null, null, List.of(), 0), View.MENU);
             case "more" -> plan(state.move(MORE), View.MORE_TOPICS);
             case "help" -> plan(state.move(HELP), View.HELP_TEXT);
             case "back" -> back(state);
             case "rights" -> plan(state.move(RIGHTS), View.RIGHTS_MENU);
             case "risks" -> plan(state.move(RISKS), View.RISKS_MENU);
-            case "first", "employer", "drop", "courier", "responsibility", "orphans", "hours", "pay", "age_rules" ->
-                    topic(state, action.equals("age_rules") ? "rights" : action, false);
+            case "first", "employer", "drop", "courier", "responsibility", "orphans", "hours", "pay" -> topic(state, action, false);
             case "contacts" -> new Plan(state.move(CONTACTS).advance(), View.CONTACT_INFO, "contacts",
                     knowledge.active().version(), List.of(), List.of(), false, null);
             case "vacancy" -> plan(state.move(VACANCY), View.VACANCY_PROMPT);

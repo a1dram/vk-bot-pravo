@@ -101,6 +101,10 @@ class PilotIntegrationTest {
         assertThat(chat.press("simple").text()).contains("Попроси трудовой договор", "Источник:");
         chat.say("в меню");
         chat.press("rights");
+        assertThat(chat.press("age_rules").text()).contains("Сколько тебе полных лет");
+        assertThat(chat.say("15").text()).contains("общее образование", "Источник:");
+        chat.say("в меню");
+        chat.press("rights");
         assertThat(chat.press("hours").text()).contains("Сколько тебе полных лет");
         assertThat(chat.say("15").text()).contains("5 ч за смену", "2,5 ч за смену");
         chat.say("в меню");
