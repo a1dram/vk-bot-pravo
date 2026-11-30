@@ -4,6 +4,7 @@ import jakarta.annotation.PreDestroy;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
@@ -87,6 +88,7 @@ public class LongPoll implements ApplicationRunner {
             events.checkpoint(group, position, false);
         }
         int failures = 0;
+        boolean ready = false;
         while (!Thread.currentThread().isInterrupted() && lock.isValid(2)) {
             try {
                 var batch = api.poll(server, position);
@@ -103,16 +105,23 @@ public class LongPoll implements ApplicationRunner {
                 if (cursor.gap) {
                     log.warn("event=vk_poll status=position_lost reason={}", batch.failure());
                 }
+                if (!ready && batch.failure() == 0) {
+                    log.info("event=vk_poll status=ready");
+                    ready = true;
+                }
                 position = cursor.position;
                 failures = 0;
             } catch (VkApi.Failure e) {
+                ready = false;
                 log.warn("event=vk_poll status={}", e.code);
                 if (!e.retryable) {
                     throw e;
                 }
                 backoff(++failures);
             } catch (RuntimeException | ExecutionException e) {
-                log.warn("event=vk_batch status={}", code(e instanceof ExecutionException ? e.getCause() : e));
+                ready = false;
+                Throwable cause = e instanceof ExecutionException ? e.getCause() : e;
+                log.warn("event=vk_batch status={} at={}", code(cause), source(cause));
                 backoff(++failures);
             }
         }
@@ -176,6 +185,14 @@ public class LongPoll implements ApplicationRunner {
 
     private static String code(Throwable error) {
         return error instanceof VkApi.Failure failure ? failure.code : error.getClass().getSimpleName();
+    }
+
+    private static String source(Throwable error) {
+        return Arrays.stream(error.getStackTrace())
+                .filter(frame -> frame.getClassName().startsWith("ru.pravo."))
+                .findFirst()
+                .map(frame -> frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber())
+                .orElse("external");
     }
 
     private static void backoff(int failures) throws InterruptedException {

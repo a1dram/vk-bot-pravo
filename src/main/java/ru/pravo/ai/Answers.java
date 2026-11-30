@@ -66,7 +66,8 @@ public class Answers {
         long start = System.nanoTime();
         try {
             var result = cloud.classify(question, topics);
-            log.info("event=llm_topic status={} duration_ms={}", result.status(), (System.nanoTime() - start) / 1_000_000);
+            log.info("event=llm_topic status={} topic={} duration_ms={}", result.status(), result.topic(),
+                    (System.nanoTime() - start) / 1_000_000);
             return Optional.of(result);
         } catch (OpenAiGenerator.Failure ex) {
             log.warn("event=llm_topic status={} duration_ms={}", ex.getMessage(), (System.nanoTime() - start) / 1_000_000);
