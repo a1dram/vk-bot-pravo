@@ -10,8 +10,20 @@
 # Mobile Tools for Java (J2ME)
 .mtj.tmp/
 
+AGENTS.md
+MVP_VK_SPEC.md
+.idea/
+.gradle/
+build/
+.local-tools/
+.env
+.env.*
+!.env.example
+exports/
+
 # Package Files #
 *.jar
+!gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear

@@ -1,0 +1,42 @@
+spring:
+  application:
+    name: vk-bot-pravo
+  main:
+    banner-mode: 'off'
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/pravo}
+    username: ${DB_USER:pravo}
+    password: ${DB_PASSWORD:pravo}
+logging:
+  exception-conversion-word: '%nopex'
+  level:
+    org.flywaydb: WARN
+    com.zaxxer.hikari: WARN
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+pravo:
+  mode: ${APP_MODE:demo}
+  actor-key: ${ACTOR_HMAC_KEY:local-demonstration-key-never-use-with-vk}
+  connect-timeout: ${CONNECT_TIMEOUT:3s}
+  context-ttl: ${CONTEXT_TTL:10m}
+  event-retention: ${EVENT_RETENTION:7d}
+  vk:
+    enabled: ${VK_ENABLED:false}
+    group-id: ${VK_GROUP_ID:0}
+    token: ${VK_BOT_TOKEN:}
+    api-version: ${VK_API_VERSION:5.199}
+    wait-seconds: ${VK_POLL_WAIT:20}
+    poll-timeout: ${VK_POLL_TIMEOUT:27s}
+    send-timeout: ${VK_SEND_TIMEOUT:5s}
+  llm:
+    mode: ${LLM_MODE:demo}
+    base-url: ${LLM_BASE_URL:https://foundation-models.api.cloud.ru/v1}
+    model: ${LLM_MODEL:GigaChat/GigaChat-4-708B-A41}
+    api-key: ${LLM_API_KEY:}
+    timeout: ${LLM_TIMEOUT:8s}
