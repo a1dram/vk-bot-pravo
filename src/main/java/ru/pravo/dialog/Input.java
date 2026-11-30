@@ -16,7 +16,10 @@ final class Input {
     private static final Pattern RUSSIAN_WORD = Pattern.compile("[а-я]{1,30}(?:-[а-я]{1,30})?");
     private static final Pattern AGE = Pattern.compile("(?<![0-9])(?:(?:мне|возраст)\\s*[:=]?\\s*)?(1[4-9]|2[0-5])(?:\\s*(?:лет|года?|годика))?(?![0-9])");
     private static final Pattern EMBEDDED_AGE = Pattern.compile("(?<![0-9])(?:мне\\s+(1[4-9]|2[0-5])|(1[4-9]|2[0-5])\\s+(?:лет|года?))(?![а-я0-9])");
-    private static final Pattern OUTSIDE = Pattern.compile("рецепт|погода|математик|гороскоп|игры скачать|курс валют");
+    private static final Pattern OUTSIDE = Pattern.compile(
+            "(?U)^(?:(?:(?:какой|подскажи|дай) )?рецепт|(?:какая )?погода|гороскоп|скачать игру|курс валют)\\b");
+    private static final Pattern INVOLVEMENT = Pattern.compile(
+            "(?U)\\b(?:угрожают|шантажируют|я уже|мне предложили|меня просят|меня заставляют|мне предлагают)\\b");
     private static final Pattern NEGATED_BEFORE = Pattern.compile(
             "(?:^|\\s)(?:не|не нужно|не надо|не просим|не работаем|запрещено|нельзя)(?:\\s+[а-я]+){0,2}\\s+$");
     private static final Pattern NEGATED_AFTER = Pattern.compile("^\\s+(?:не нужно|не надо|не требуется|запрещено)(?![а-я])");
@@ -87,6 +90,9 @@ final class Input {
     }
 
     static List<String> dangerousTopics(String text, List<Signal> signals) {
+        if (!INVOLVEMENT.matcher(text).find()) {
+            return List.of();
+        }
         List<String> topics = new ArrayList<>();
         if (signals.stream().anyMatch(s -> s.topic.equals("drop"))
                 || text.matches(".*(?:дроппер|уже.{0,25}(?:отдал карту|перевел деньги)|угрожают.{0,25}карт).*")) {

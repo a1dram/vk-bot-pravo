@@ -201,6 +201,31 @@ class PilotIntegrationTest {
     }
 
     @Test
+    void distinguishesIntentFromWeakKeywordsAndKeepsAdviceForAnActiveRisk() throws Exception {
+        var weak = knowledge.search("карта неба", null);
+        assertThat(weak.materials()).extracting(Knowledge.Material::topic).contains("drop");
+        assertThat(weak.exactTopic()).isFalse();
+        assertThat(knowledge.search("мне не заплатили за смену", null).exactTopic()).isTrue();
+
+        Answers classifier = mock(Answers.class);
+        when(classifier.canClassify()).thenReturn(true);
+        var outside = Optional.of(new Generator.TopicResult(Generator.TopicStatus.OUTSIDE, null));
+        when(classifier.classify(eq("карта неба"), anyMap())).thenReturn(outside);
+        when(classifier.classify(eq("как удалить закладки из браузера"), anyMap())).thenReturn(outside);
+        when(classifier.classify(eq("какое наказание за дропперство"), anyMap()))
+                .thenReturn(Optional.of(new Generator.TopicResult(Generator.TopicStatus.TOPIC, "responsibility")));
+        var chat = new Chat(203);
+        chat.handler = new Events(db, tx, json, clock, settings, dialog, classifier, visits);
+        assertThat(chat.say("Карта неба").text()).contains("Я отвечаю на вопросы");
+        assertThat(chat.say("Как удалить закладки из браузера?").text()).contains("Я отвечаю на вопросы");
+        assertThat(chat.say("Какое наказание за дропперство?").text()).contains("Правовая ответственность", "Источник:");
+        assertThat(chat.say("Меня просят принимать переводы на мою карту").text()).contains("Дропперство", "Куда обратиться");
+        assertThat(chat.say("Мне не заплатили за смену").text()).contains("Оплата", "Источник:");
+        verify(classifier, times(3)).classify(anyString(), anyMap());
+        verify(classifier).answer(anyList(), anyList(), eq(false));
+    }
+
+    @Test
     void slowGenerationInOneDialogDoesNotBlockAnotherDialog() throws Exception {
         var waiting = new CountDownLatch(1);
         var release = new CountDownLatch(1);

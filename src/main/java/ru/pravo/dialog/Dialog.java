@@ -42,9 +42,9 @@ public class Dialog {
             Map.entry("courier", "Вербовка на опасную курьерскую работу, неизвестные свёртки и тайники"),
             Map.entry("rights", "Возраст и условия, при которых можно устроиться на работу"),
             Map.entry("hours", "Рабочее время, смены, каникулы и совмещение с учёбой"),
-            Map.entry("pay", "Оплата труда, задержка зарплаты и нарушения трудовых прав"),
-            Map.entry("responsibility", "Правовые последствия и ответственность за опасный заработок"),
-            Map.entry("contacts", "Куда обратиться за консультацией и помощью в Санкт-Петербурге"),
+            Map.entry("pay", "Оплата уже выполненной работы, задержка зарплаты, расчёт при увольнении"),
+            Map.entry("responsibility", "Наказание и правовые последствия участия в опасной схеме"),
+            Map.entry("contacts", "Поиск конкретной организации, юриста или службы помощи в Санкт-Петербурге"),
             Map.entry("orphans", "Помощь детям-сиротам и выпускникам детских домов"));
 
     public enum Page {
@@ -271,23 +271,26 @@ public class Dialog {
         Integer mentionedAge = Input.age(text, false);
         Integer age = mentionedAge == null ? state.age : mentionedAge;
         var result = knowledge.search(text, age);
+        State context = state.context(ASK, age, null, List.of(), state.misses);
+        if (canClassify && !result.exactTopic()) {
+            if (Input.privateForClassification(original)) {
+                return plan(context, View.PRIVATE, "unknown", null, List.of(), List.of(), true);
+            }
+            if (!Input.classificationText(original).isBlank()) {
+                return new Plan(context, View.CLASSIFY_TOPIC, null, result.bundle().version(), List.of(), List.of(), true, null);
+            }
+        }
         if (result.ageTopic() != null) {
             return plan(state.context(AGE, null, result.ageTopic(), List.of(), 0), View.AGE_PROMPT,
                     result.ageTopic(), result.bundle().version(), List.of(), List.of(), true);
         }
         if (result.materials().isEmpty()) {
-            State context = state.context(ASK, age, null, List.of(), state.misses);
-            if (canClassify && Input.privateForClassification(original)) {
-                return plan(context, View.PRIVATE, "unknown", null, List.of(), List.of(), true);
-            }
-            if (canClassify && !Input.classificationText(original).isBlank()) {
-                return new Plan(context, View.CLASSIFY_TOPIC, null, result.bundle().version(), List.of(), List.of(), true, null);
-            }
             return unknown(context);
         }
         String topic = result.materials().getFirst().topic();
         State aged = state.context(ASK, age, topic, state.last, 0);
-        return material(aged, result.bundle(), result.materials(), topic, View.AI, true, List.of(), Answers.safeTerms(text));
+        var materials = result.materials().stream().filter(m -> m.topic().equals(topic)).toList();
+        return material(aged, result.bundle(), materials, topic, View.AI, true, List.of(), Answers.safeTerms(text));
     }
 
     public static String classificationText(VkMessage message) {

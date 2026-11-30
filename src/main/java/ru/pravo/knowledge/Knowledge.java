@@ -55,8 +55,9 @@ public class Knowledge implements ApplicationRunner {
         }
     }
 
-    public record Search(Bundle bundle, List<Material> materials, String ageTopic) {}
+    public record Search(Bundle bundle, List<Material> materials, String ageTopic, boolean exactTopic) {}
     public record Ref(String version, String id) {}
+    private record SearchHit(Material material, long phrases) {}
 
     private final JdbcClient db;
     private final TransactionTemplate tx;
@@ -157,11 +158,11 @@ public class Knowledge implements ApplicationRunner {
         String expression = java.util.Arrays.stream(words).filter(s -> s.length() >= 3 && !stop.contains(s))
                 .distinct().limit(18).collect(Collectors.joining(" | "));
         if (expression.isEmpty()) {
-            return new Search(bundle, List.of(), null);
+            return new Search(bundle, List.of(), null, false);
         }
-        List<Material> hits = db.sql("""
+        List<SearchHit> hits = db.sql("""
                 WITH q AS (SELECT to_tsquery('pg_catalog.russian', :q) AS query)
-                SELECT m.id FROM material m CROSS JOIN q
+                SELECT m.id, matches.phrases FROM material m CROSS JOIN q
                 CROSS JOIN LATERAL (
                     SELECT count(*) AS phrases FROM unnest(string_to_array(m.aliases,chr(10))) AS a(alias)
                     WHERE strpos(a.alias,' ') > 0 AND strpos(' ' || :phrase || ' ',' ' || a.alias || ' ') > 0
@@ -172,9 +173,16 @@ public class Knowledge implements ApplicationRunner {
                 ORDER BY matches.phrases DESC, ts_rank(m.search_vector,q.query) DESC, m.id LIMIT 5
                 """).param("version", bundle.version).param("status", bundle.demo ? "demo" : "verified")
                 .param("q", expression).param("phrase", tokens).param("age", age, java.sql.Types.INTEGER)
-                .query((rs, n) -> bundle.material(rs.getString(1))).list();
-        String ageTopic = age == null && !hits.isEmpty() && hits.getFirst().minAge != null ? hits.getFirst().topic : null;
-        return new Search(bundle, hits.stream().filter(m -> age != null || m.minAge == null).limit(3).toList(), ageTopic);
+                .query((rs, n) -> new SearchHit(bundle.material(rs.getString(1)), rs.getLong(2))).list();
+        if (hits.isEmpty()) {
+            return new Search(bundle, List.of(), null, false);
+        }
+        SearchHit best = hits.getFirst();
+        boolean exactTopic = best.phrases > 0 && hits.stream().noneMatch(hit ->
+                hit.phrases == best.phrases && !hit.material.topic.equals(best.material.topic));
+        String ageTopic = age == null && best.material.minAge != null ? best.material.topic : null;
+        var materials = hits.stream().map(SearchHit::material).filter(m -> age != null || m.minAge == null).limit(3).toList();
+        return new Search(bundle, materials, ageTopic, exactTopic);
     }
 
     public static String normalize(String text) {
