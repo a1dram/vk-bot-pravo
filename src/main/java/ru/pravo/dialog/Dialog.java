@@ -1,0 +1,460 @@
+package ru.pravo.dialog;
+
+import static ru.pravo.dialog.Dialog.Page.*;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+import ru.pravo.ai.Answers;
+import ru.pravo.ai.Generator;
+import ru.pravo.knowledge.Knowledge;
+import ru.pravo.knowledge.Knowledge.Bundle;
+import ru.pravo.knowledge.Knowledge.Material;
+import ru.pravo.knowledge.Knowledge.Ref;
+import ru.pravo.quiz.Quizzes;
+import ru.pravo.reporting.Visits;
+import ru.pravo.vk.Reply;
+import ru.pravo.vk.Reply.Button;
+import ru.pravo.vk.VkMessage;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+public class Dialog {
+    public static final String WARNING = "Чат-бот “Право доступно каждому” предоставляет информационно-правовую помощь и не заменяет индивидуальную консультацию юриста. Ответы носят ознакомительный характер. При возникновении сложной правовой ситуации рекомендуется обратиться к профильному специалисту.";
+    private static final Map<String, String> COMMANDS = Map.ofEntries(
+            Map.entry("начать", "start"), Map.entry("/start", "start"), Map.entry("старт", "start"),
+            Map.entry("помощь", "help"), Map.entry("/help", "help"), Map.entry("оператор", "contacts"),
+            Map.entry("специалист", "contacts"), Map.entry("куда обратиться", "contacts"),
+            Map.entry("назад", "back"), Map.entry("в меню", "menu"), Map.entry("меню", "menu"),
+            Map.entry("первая подработка", "first"), Map.entry("проверить вакансию", "vacancy"),
+            Map.entry("дропперство", "drop"), Map.entry("объясни проще", "simple"),
+            Map.entry("можно проще", "simple"), Map.entry("завершить", "finish"), Map.entry("отзыв", "feedback"),
+            Map.entry("тестирование", "quizzes"), Map.entry("задать вопрос", "ask"), Map.entry("мои права", "rights"),
+            Map.entry("опасные схемы", "risks"), Map.entry("проверка работодателя", "employer"),
+            Map.entry("правовая ответственность", "responsibility"));
+
+    public enum Page {
+        HOME, MORE, RIGHTS, RISKS, EMPLOYER, AGE, VACANCY, ASK, QUIZZES, QUIZ, AFTER, FEEDBACK, CONTENT, CONTACTS, HELP
+    }
+
+    public enum View {
+        WELCOME, MENU, MORE_TOPICS, RIGHTS_MENU, RISKS_MENU, EMPLOYER_CARD, AGE_PROMPT, AGE_AGAIN, VACANCY_PROMPT, VACANCY_TEXT,
+        VACANCY_RESULT, ASK_PROMPT, MATERIAL, SIMPLE, AI, DANGER, CONTACT_INFO, HELP_TEXT, QUIZ_MENU, QUESTION, SCORE,
+        FINISHED, RATE, RATED, ALREADY_RATED, NO_VISIT, STALE, EMPTY, LONG, PRIVATE, UNKNOWN, UNKNOWN_AGAIN, OUTSIDE, NO_MATERIAL
+    }
+
+    public record State(long revision, Page page, Integer age, String focus, List<Ref> last,
+                        int misses, Quizzes.Attempt attempt, Long feedbackVisit) {
+        public static State begin() {
+            return new State(0, HOME, null, null, List.of(), 0, null, null);
+        }
+
+        State move(Page next) {
+            return new State(revision, next, age, focus, last, misses, attempt, feedbackVisit);
+        }
+
+        State context(Page next, Integer nextAge, String topic, List<Ref> refs, int nextMisses) {
+            return new State(revision, next, nextAge, topic, refs, nextMisses, attempt, feedbackVisit);
+        }
+
+        State quiz(Quizzes.Attempt value) {
+            return new State(revision, QUIZ, age, focus, last, misses, value, feedbackVisit);
+        }
+
+        State feedback(Page next, Long visit) {
+            return new State(revision, next, age, focus, last, misses, attempt, visit);
+        }
+
+        State advance() {
+            return new State(revision + 1, page, age, focus, last, misses, attempt, feedbackVisit);
+        }
+    }
+
+    public record Plan(State state, View view, String category, String version,
+                       List<String> signals, List<String> terms, boolean question, Long visit) {
+        public boolean generation() {
+            return view == View.AI || view == View.SIMPLE;
+        }
+    }
+
+    private final Knowledge knowledge;
+    private final Quizzes quizzes;
+    private final Visits visits;
+    private final JsonMapper json;
+
+    public Dialog(Knowledge knowledge, Quizzes quizzes, Visits visits, JsonMapper json) {
+        this.knowledge = knowledge;
+        this.quizzes = quizzes;
+        this.visits = visits;
+        this.json = json;
+    }
+
+    public Plan route(String scope, State state, VkMessage message, Instant now) {
+        String text = message.text().length() > 3500 ? "" : Knowledge.normalize(message.text());
+        String action = message.payload() == null ? COMMANDS.get(text) : buttonAction(state, message.payload());
+        if ("feedback".equals(action)) {
+            Long visit = visits.forFeedback(scope).orElse(null);
+            return plan(state.feedback(visit == null ? HOME : FEEDBACK, visit), visit == null ? View.NO_VISIT : View.RATE);
+        }
+        if (action != null && action.startsWith("rate_")) {
+            boolean accepted = visits.feedback(scope, state.feedbackVisit(), action.substring(5), now);
+            return plan(state.move(AFTER), accepted ? View.RATED : View.ALREADY_RATED);
+        }
+
+        boolean meaningful = action != null || (message.payload() == null && (message.text().length() > 3500
+                || text.codePoints().anyMatch(Character::isLetterOrDigit)));
+        Long visit = meaningful ? visits.touch(scope, now) : null;
+        Plan result = decide(scope, state, message, text, action, visit, now);
+        if (visit != null) {
+            if (result.category != null && !result.category.equals("unknown")) {
+                visits.record(visit, now, "topic", result.category);
+            }
+            if (result.question) {
+                String category = result.category == null ? "unknown" : result.category;
+                visits.record(visit, now, "question", category);
+                if (!result.generation() && (result.view == View.UNKNOWN || result.view == View.UNKNOWN_AGAIN
+                        || result.view == View.OUTSIDE || result.view == View.PRIVATE)) {
+                    visits.record(visit, now, "unhandled", category);
+                }
+            }
+            if (result.view == View.CONTACT_INFO) {
+                visits.record(visit, now, "contacts", "contacts");
+            }
+            if (result.generation()) {
+                visits.record(visit, now, "ai", result.category);
+            }
+        }
+        return new Plan(result.state, result.view, result.category, result.version, result.signals,
+                result.terms, result.question, visit);
+    }
+
+    private Plan decide(String scope, State state, VkMessage message, String text, String action, Long visit, Instant now) {
+        if (message.payload() != null && action == null) {
+            return plan(state.move(HOME), View.STALE);
+        }
+        if ("start".equals(action) || (state.revision == 0 && action == null && text.isBlank() && !message.hasAttachment()
+                && message.text().length() <= 3500)) {
+            return plan(state.context(HOME, null, null, List.of(), 0), state.revision == 0 ? View.WELCOME : View.MENU);
+        }
+        if (action != null) {
+            return action(scope, state, action, visit, now);
+        }
+        if (message.text().length() > 3500) {
+            return plan(state, View.LONG);
+        }
+        if (state.page == VACANCY) {
+            return vacancy(state, text, message.hasAttachment());
+        }
+        if (message.hasAttachment() || text.codePoints().noneMatch(Character::isLetterOrDigit)) {
+            return plan(state, View.EMPTY);
+        }
+        if (state.page == AGE && Input.age(text, true) != null) {
+            return age(state, Input.age(text, true));
+        }
+        if (state.page == AGE && text.matches("[0-9]{1,3}(?: лет)?")) {
+            return plan(state, View.AGE_AGAIN);
+        }
+        return question(state, text);
+    }
+
+    private Plan action(String scope, State state, String action, long visit, Instant now) {
+        if (action.startsWith("age_")) {
+            return age(state, Integer.parseInt(action.substring(4)));
+        }
+        if (action.startsWith("answer_")) {
+            var attempt = state.attempt;
+            return quizzes.answer(scope, attempt.id(), attempt.next(), action.substring(7), now)
+                    .map(advanced -> quiz(state, advanced)).orElseGet(() -> plan(state.move(QUIZZES), View.STALE));
+        }
+        return switch (action) {
+            case "menu" -> plan(state.context(HOME, null, null, List.of(), 0), View.MENU);
+            case "more" -> plan(state.move(MORE), View.MORE_TOPICS);
+            case "help" -> plan(state.move(HELP), View.HELP_TEXT);
+            case "back" -> back(state);
+            case "rights" -> plan(state.move(RIGHTS), View.RIGHTS_MENU);
+            case "risks" -> plan(state.move(RISKS), View.RISKS_MENU);
+            case "first", "employer", "drop", "courier", "responsibility", "orphans", "hours", "pay", "age_rules" ->
+                    topic(state, action.equals("age_rules") ? "rights" : action, false);
+            case "contacts" -> new Plan(state.move(CONTACTS).advance(), View.CONTACT_INFO, "contacts",
+                    knowledge.active().version(), List.of(), List.of(), false, null);
+            case "vacancy" -> plan(state.move(VACANCY), View.VACANCY_PROMPT);
+            case "ask" -> plan(state.context(ASK, state.age, null, List.of(), 0), View.ASK_PROMPT);
+            case "simple" -> simple(state);
+            case "quizzes" -> plan(state.move(QUIZZES), View.QUIZ_MENU);
+            case "before", "after" -> quiz(state, quizzes.open(scope, action));
+            case "finish" -> {
+                visits.finish(visit, now);
+                yield plan(state.feedback(AFTER, visit), View.FINISHED);
+            }
+            default -> plan(state.move(HOME), View.STALE);
+        };
+    }
+
+    private Plan back(State state) {
+        return switch (state.page) {
+            case MORE, EMPLOYER, RIGHTS, RISKS, HOME, AFTER, HELP -> plan(state.move(HOME), View.MENU);
+            case AGE -> plan(state.move(RIGHTS), View.RIGHTS_MENU);
+            case VACANCY -> topic(state, "employer", false);
+            case QUIZ -> plan(state.move(QUIZZES), View.QUIZ_MENU);
+            case FEEDBACK -> plan(state.move(AFTER), View.FINISHED);
+            default -> plan(state.move(MORE), View.MORE_TOPICS);
+        };
+    }
+
+    private Plan age(State state, int age) {
+        State aged = state.context(CONTENT, age, state.focus, state.last, 0);
+        return topic(aged, state.focus, false);
+    }
+
+    private Plan topic(State state, String topic, boolean question) {
+        Bundle bundle = knowledge.active();
+        List<Material> candidates = bundle.eligible(topic);
+        if (candidates.isEmpty()) {
+            return plan(state.move(HOME), View.NO_MATERIAL);
+        }
+        if (state.age == null && candidates.stream().allMatch(m -> m.minAge() != null)) {
+            return plan(state.context(AGE, null, topic, List.of(), 0), View.AGE_PROMPT, topic, bundle.version(), List.of(), List.of(), question);
+        }
+        var matches = candidates.stream().filter(m -> m.minAge() == null
+                || (state.age != null && m.minAge() <= state.age && state.age <= m.maxAge())).limit(2).toList();
+        if (matches.isEmpty()) {
+            return plan(state.move(RIGHTS), View.NO_MATERIAL);
+        }
+        return material(state, bundle, matches, topic, topic.equals("employer") ? View.EMPLOYER_CARD : View.MATERIAL, question, List.of(), List.of());
+    }
+
+    private Plan question(State state, String text) {
+        List<String> danger = Input.dangerousTopics(text, Input.signals(text));
+        if (!danger.isEmpty()) {
+            Bundle bundle = knowledge.active();
+            var matches = danger.stream().flatMap(t -> bundle.eligible(t).stream()).limit(2).toList();
+            if (!matches.isEmpty()) {
+                return material(state, bundle, matches, danger.getFirst(), View.DANGER, true, List.of(), List.of());
+            }
+        }
+        if (Input.personal(text)) {
+            return plan(state.move(ASK), View.PRIVATE, "unknown", null, List.of(), List.of(), true);
+        }
+        if (Input.outside(text)) {
+            return plan(state.move(HOME), View.OUTSIDE, "unknown", null, List.of(), List.of(), true);
+        }
+        Integer mentionedAge = Input.age(text, false);
+        Integer age = mentionedAge == null ? state.age : mentionedAge;
+        var result = knowledge.search(text, age);
+        if (result.ageTopic() != null) {
+            return plan(state.context(AGE, null, result.ageTopic(), List.of(), 0), View.AGE_PROMPT,
+                    result.ageTopic(), result.bundle().version(), List.of(), List.of(), true);
+        }
+        if (result.materials().isEmpty()) {
+            boolean first = state.misses == 0;
+            return plan(state.context(first ? ASK : HOME, age, null, List.of(), first ? 1 : 0),
+                    first ? View.UNKNOWN : View.UNKNOWN_AGAIN, "unknown", null, List.of(), List.of(), true);
+        }
+        String topic = result.materials().getFirst().topic();
+        State aged = state.context(ASK, age, topic, state.last, 0);
+        return material(aged, result.bundle(), result.materials(), topic, View.AI, true, List.of(), Answers.safeTerms(text));
+    }
+
+    private Plan simple(State state) {
+        if (state.last.isEmpty()) {
+            return plan(state.move(ASK), View.ASK_PROMPT);
+        }
+        Ref ref = state.last.getFirst();
+        return plan(state.move(CONTENT), View.SIMPLE, knowledge.version(ref.version()).material(ref.id()).topic(),
+                ref.version(), List.of(), List.of(), false);
+    }
+
+    private Plan vacancy(State state, String text, boolean attachment) {
+        if (attachment || text.isBlank() || text.matches("(?i)(?:https?://|www\\.)\\S+") || text.length() < 12) {
+            return plan(state, View.VACANCY_TEXT);
+        }
+        Bundle bundle = knowledge.active();
+        var signals = Input.signals(text);
+        var danger = signals.stream().map(Input.Signal::topic).filter(t -> t.equals("drop") || t.equals("courier"))
+                .distinct().toList();
+        List<Material> materials = new ArrayList<>();
+        danger.forEach(topic -> bundle.eligible(topic).stream().findFirst().ifPresent(materials::add));
+        bundle.eligible("employer").stream().findFirst().ifPresent(materials::add);
+        return material(state, bundle, materials, "employer", View.VACANCY_RESULT, false,
+                signals.stream().map(Input.Signal::id).toList(), List.of());
+    }
+
+    private Plan material(State state, Bundle bundle, List<Material> materials, String topic, View view,
+                          boolean question, List<String> signals, List<String> terms) {
+        var refs = materials.stream().map(m -> new Ref(bundle.version(), m.id())).toList();
+        var next = view == View.EMPLOYER_CARD ? EMPLOYER : view == View.AI ? ASK : CONTENT;
+        return plan(state.context(next, state.age, topic, refs, 0), view, topic, bundle.version(), signals, terms, question);
+    }
+
+    private Plan quiz(State state, Quizzes.Attempt attempt) {
+        return plan(state.quiz(attempt).move(attempt.complete() ? QUIZZES : QUIZ),
+                attempt.complete() ? View.SCORE : View.QUESTION);
+    }
+
+    private String buttonAction(State state, String payload) {
+        if (payload.length() > 255) {
+            return null;
+        }
+        try {
+            var node = json.readTree(payload);
+            String action = node.path("a").asString("");
+            return node.path("r").asLong(-1) == state.revision
+                    && buttons(state).stream().anyMatch(b -> b.action().equals(action)) ? action : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    public List<Material> fragments(Plan plan) {
+        if (plan.state.last.isEmpty()) {
+            return List.of();
+        }
+        Bundle bundle = knowledge.version(plan.state.last.getFirst().version());
+        return plan.state.last.stream().map(r -> bundle.material(r.id())).toList();
+    }
+
+    public Reply render(Plan plan, Generator.Result result, boolean first) {
+        var state = plan.state;
+        String body = switch (plan.view) {
+            case WELCOME -> "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с первой работой, трудовыми правами и подозрительными предложениями в Санкт-Петербурге.\n\n" + WARNING + "\n\nВыбери тему.";
+            case MENU -> "Выбери тему.";
+            case MORE_TOPICS -> "Что ещё хочешь узнать?";
+            case RIGHTS_MENU -> "Выбери, что узнать о своих правах.";
+            case RISKS_MENU -> "Выбери, о какой опасной схеме хочешь узнать.";
+            case EMPLOYER_CARD, MATERIAL -> cards(plan, fragments(plan), false);
+            case SIMPLE, AI -> answer(plan, result);
+            case AGE_PROMPT -> "Сколько тебе полных лет? От возраста зависят правила. Можно нажать кнопку или написать число от 14 до 25.";
+            case AGE_AGAIN -> "Укажи возраст от 14 до 25 лет или выбери кнопку. Дата рождения не нужна.";
+            case VACANCY_PROMPT, VACANCY_TEXT -> "Вставь текст вакансии без имён, телефонов, ссылок и других личных данных. Скриншот или ссылку лучше заменить текстом.";
+            case VACANCY_RESULT -> vacancyResult(plan);
+            case ASK_PROMPT -> "Напиши вопрос о работе или трудовых правах. Не добавляй ФИО, контакты и реквизиты.";
+            case DANGER -> cards(plan, fragments(plan), false) + "\n\nЕсли тебе угрожают, уйди в безопасное место и обратись за помощью. Открой «Куда обратиться».";
+            case CONTACT_INFO -> contacts(knowledge.version(plan.version));
+            case HELP_TEXT -> "Выбирай тему кнопками или напиши вопрос. «Начать» открывает меню, «Назад» возвращает на предыдущий шаг, «Специалист» показывает контакты. Через «Ещё» можно открыть тесты и отзыв.";
+            case QUIZ_MENU -> "Выбери входной или итоговый тест. Если начатый тест ещё не закончен, продолжишь с того же вопроса.";
+            case QUESTION -> "Вопрос " + (state.attempt.next() + 1) + " из " + state.attempt.total() + ".\n" + quizzes.question(state.attempt).text();
+            case SCORE -> "Тест завершён. Правильных ответов: " + state.attempt.score() + " из " + state.attempt.total() + ".";
+            case FINISHED -> "Посещение завершено. Можешь оставить отзыв или вернуться к материалам.";
+            case RATE -> "Насколько полезным было последнее завершённое посещение?";
+            case RATED -> "Спасибо, отзыв принят.";
+            case ALREADY_RATED -> "Отзыв за это посещение уже принят.";
+            case NO_VISIT -> "Отзыв можно оставить после завершения посещения. Кнопка «Завершить» есть в меню «Ещё».";
+            case STALE -> "Эта кнопка устарела. Выбери действие из текущего меню.";
+            case EMPTY -> "Пришли текст вопроса или выбери кнопку.";
+            case LONG -> "Текст слишком длинный. Сократи его до 3500 знаков, убери личные данные и отправь ещё раз.";
+            case PRIVATE -> "Переформулируй вопрос без имени, ссылок, контактов и реквизитов. Достаточно описать, что произошло.";
+            case UNKNOWN -> "Не разобрал вопрос. Уточни, о чём он: договоре, оплате, графике или подозрительном предложении?";
+            case UNKNOWN_AGAIN -> "Мне не удалось подобрать памятку. Выбери тему в меню или открой «Куда обратиться».";
+            case OUTSIDE -> "Я отвечаю на вопросы о подработке, трудовых правах и рисках сомнительного заработка. Выбери тему.";
+            case NO_MATERIAL -> "Подходящей памятки пока нет. Открой «Куда обратиться», чтобы найти помощь.";
+        };
+        if (first && plan.view != View.WELCOME) {
+            body = "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с подработкой и трудовыми правами.\n\n"
+                    + WARNING + "\n\n" + body;
+        }
+        if (body.length() > 4000) {
+            body = body.substring(0, body.offsetByCodePoints(0, Math.min(3900, body.codePointCount(0, body.length()))))
+                    + "\n… Открой отдельную памятку в меню.";
+        }
+        return new Reply(body, state.revision, buttons(state));
+    }
+
+    public static boolean unresolved(Plan plan, Generator.Result result) {
+        return plan.question && plan.generation() && (result == null || result.status() != Generator.Status.ANSWER);
+    }
+
+    public static boolean deliversGuidance(Plan plan) {
+        return switch (plan.view) {
+            case MATERIAL, EMPLOYER_CARD, VACANCY_RESULT, AI, SIMPLE, DANGER, CONTACT_INFO -> true;
+            default -> false;
+        };
+    }
+
+    private String answer(Plan plan, Generator.Result result) {
+        var fragments = fragments(plan);
+        if (fragments.isEmpty()) {
+            return "Пришли вопрос ещё раз, чтобы я мог подобрать памятку.";
+        }
+        if (result != null && result.status() == Generator.Status.ANSWER) {
+            var chosen = fragments.stream().filter(m -> m.id().equals(result.fragmentIds().getFirst())).findFirst().orElseThrow();
+            return result.text() + "\n\n" + sources(knowledge.version(plan.version), List.of(chosen));
+        }
+        String intro = result != null && result.status() == Generator.Status.CLARIFY
+                ? "Уточни, что именно тебя интересует. Пока посмотри эту памятку.\n\n"
+                : "Вот подходящая памятка. Если вопрос остался, уточни его или открой контакты.\n\n";
+        return intro + cards(plan, List.of(fragments.getFirst()), plan.view == View.SIMPLE);
+    }
+
+    private String vacancyResult(Plan plan) {
+        List<String> lines = Input.SIGNALS.stream().filter(s -> plan.signals.contains(s.id()))
+                .map(s -> "• " + s.explanation()).toList();
+        String intro = lines.isEmpty() ? "По присланному тексту я не нашёл явных признаков из памятки. "
+                + "Это не подтверждает, что предложение безопасно."
+                : "В тексте есть признаки, которые стоит проверить.\n" + String.join("\n", lines);
+        return intro + "\n\n" + cards(plan, fragments(plan), true)
+                + "\n\nЕсли сомневаешься или уже вовлечён, открой «Куда обратиться».";
+    }
+
+    private String cards(Plan plan, List<Material> materials, boolean simpler) {
+        if (materials.isEmpty()) {
+            return "Памятка недоступна. Открой «Куда обратиться».";
+        }
+        String text = String.join("\n\n", materials.stream().map(m -> m.title() + "\n" + (simpler ? m.simple() : m.body())).toList());
+        return text + "\n\n" + sources(knowledge.version(plan.version), materials);
+    }
+
+    private static String sources(Bundle bundle, List<Material> materials) {
+        return String.join("\n", materials.stream().flatMap(m -> m.sources().stream()).distinct().limit(4)
+                .map(bundle::source).map(s -> "Источник: " + s.title() + " — " + s.url()).toList());
+    }
+
+    private static String contacts(Bundle bundle) {
+        return "Выбери, куда обратиться.\n\n" + String.join("\n\n", bundle.contacts().stream()
+                .map(c -> c.name() + " · " + c.area() + "\n" + c.purpose() + "\n" + c.contact()
+                        + "\n" + bundle.source(c.source()).url()).toList());
+    }
+
+    private List<Button> buttons(State state) {
+        return switch (state.page) {
+            case HOME -> List.of(b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"),
+                    b("Проверка работодателя", "employer"), b("Ещё", "more"));
+            case MORE -> List.of(b("Задать вопрос", "ask"), b("Куда обратиться", "contacts"), b("Правовая ответственность", "responsibility"),
+                    b("Помощь", "help"), b("Тестирование", "quizzes"), b("Отзыв", "feedback"), b("Завершить", "finish"), menu());
+            case RIGHTS -> List.of(b("С какого возраста", "age_rules"), b("Рабочее время", "hours"), b("Оплата и нарушения", "pay"),
+                    b("Поддержка выпускников", "orphans"), backButton(), menu());
+            case RISKS -> List.of(b("Дропперство", "drop"), b("Вербовка курьеров", "courier"), b("Куда обратиться", "contacts"), backButton(), menu());
+            case EMPLOYER -> List.of(b("Проверить вакансию", "vacancy"), b("Куда обратиться", "contacts"), backButton(), menu());
+            case AGE -> List.of(b("14 лет", "age_14"), b("15 лет", "age_15"), b("16 лет", "age_16"), b("17 лет", "age_17"),
+                    b("18 лет", "age_18"), backButton(), menu());
+            case CONTENT, ASK -> List.of(b("Объясни проще", "simple"), b("Куда обратиться", "contacts"),
+                    b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"), backButton(), menu());
+            case QUIZZES -> List.of(b("Входной тест", "before"), b("Итоговый тест", "after"), b("Завершить", "finish"), backButton(), menu());
+            case QUIZ -> {
+                List<Button> options = new ArrayList<>(quizzes.question(state.attempt).options().stream()
+                        .map(o -> b(o.text(), "answer_" + o.id())).toList());
+                options.add(backButton());
+                options.add(menu());
+                yield List.copyOf(options);
+            }
+            case AFTER -> List.of(b("Отзыв", "feedback"), b("Первая подработка", "first"), menu());
+            case FEEDBACK -> List.of(b("Полезно", "rate_positive"), b("Частично", "rate_partial"),
+                    b("Не помогло", "rate_negative"), backButton(), menu());
+            case HELP, CONTACTS, VACANCY -> List.of(b("Куда обратиться", "contacts"), backButton(), menu());
+        };
+    }
+
+    private static Button b(String label, String action) { return new Button(label, action); }
+    private static Button menu() { return b("В меню", "menu"); }
+    private static Button backButton() { return b("Назад", "back"); }
+
+    private static Plan plan(State state, View view) {
+        return plan(state, view, null, null, List.of(), List.of(), false);
+    }
+
+    private static Plan plan(State state, View view, String category, String version,
+                             List<String> signals, List<String> terms, boolean question) {
+        return new Plan(state.advance(), view, category, version, signals, terms, question, null);
+    }
+}

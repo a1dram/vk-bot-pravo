@@ -55,6 +55,21 @@ class VkContractTest {
     }
 
     @Test
+    void followsAllThreeLongPollFailureContracts() {
+        String check = "https://lp.vk.com/path?act=a_check&key=synthetic-key&ts=10&wait=20";
+        mock.expect(requestTo("https://api.vk.com/method/groups.getLongPollServer"))
+                .andRespond(withSuccess("{\"response\":{\"server\":\"https://lp.vk.com/path\",\"key\":\"synthetic-key\",\"ts\":\"10\"}}", MediaType.APPLICATION_JSON));
+        mock.expect(requestTo(check)).andRespond(withSuccess("{\"failed\":1,\"ts\":\"11\"}", MediaType.APPLICATION_JSON));
+        mock.expect(requestTo(check)).andRespond(withSuccess("{\"failed\":2}", MediaType.APPLICATION_JSON));
+        mock.expect(requestTo(check)).andRespond(withSuccess("{\"failed\":3}", MediaType.APPLICATION_JSON));
+        var server = api.server();
+        assertThat(LongPoll.next("10", "20", api.poll(server, "10"))).isEqualTo(new LongPoll.Cursor("11", true));
+        assertThat(LongPoll.next("10", "20", api.poll(server, "10"))).isEqualTo(new LongPoll.Cursor("10", false));
+        assertThat(LongPoll.next("10", "20", api.poll(server, "10"))).isEqualTo(new LongPoll.Cursor("20", true));
+        mock.verify();
+    }
+
+    @Test
     void distinguishesHttpRateLimitApiAuthAndMalformedJsonWithoutDiagnostics() {
         var reply = new Reply("fixture only", 1, List.of());
         var server = new VkApi.Server(URI.create("https://lp.vk.com/path"), "private-key", "10");
