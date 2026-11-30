@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!gradlew
+!*.gradle.kts
+!gradle/
+!gradle/wrapper/
+!gradle/wrapper/**
+!src/
+!src/main/
+!src/main/**
