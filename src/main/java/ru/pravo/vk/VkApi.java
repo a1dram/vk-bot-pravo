@@ -102,19 +102,35 @@ public class VkApi {
         args.add("random_id", Integer.toString(randomId));
         args.add("message", reply.text());
         args.add("keyboard", reply.keyboard(json));
-        JsonNode response = method("messages.send", args);
+        if (!reply.bold().isEmpty()) {
+            args.add("format_data", reply.formatData(json));
+        }
+        JsonNode response;
+        try {
+            response = method("messages.send", args);
+        } catch (Failure e) {
+            if (!e.code.equals("vk_format_data")) {
+                throw e;
+            }
+            args.remove("format_data");
+            response = method("messages.send", args);
+        }
         if (!response.isIntegralNumber() || response.asLong(0) <= 0) {
             throw new Failure("vk_send_format", false);
         }
     }
 
     private JsonNode method(String name, LinkedMultiValueMap<String, String> args) {
-        args.add("access_token", settings.token());
-        args.add("v", settings.apiVersion());
+        args.set("access_token", settings.token());
+        args.set("v", settings.apiVersion());
         JsonNode body = request(() -> methods.post().uri(base + name).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(args).retrieve().body(String.class));
         if (body.has("error")) {
-            int code = body.path("error").path("error_code").asInt(-1);
+            JsonNode error = body.path("error");
+            int code = error.path("error_code").asInt(-1);
+            if (code == 100 && args.containsKey("format_data") && error.path("error_msg").asString("").contains("format_data")) {
+                throw new Failure("vk_format_data", false);
+            }
             throw new Failure("vk_api_" + code, code == 1 || code == 6 || code == 9 || code == 10 || code == 29);
         }
         if (!body.hasNonNull("response")) {

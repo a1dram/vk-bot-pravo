@@ -406,22 +406,23 @@ public class Dialog {
 
     public Reply render(Plan plan, Generator.Result result, boolean first) {
         var state = plan.state;
+        List<Reply.Bold> headings = new ArrayList<>();
         String body = switch (plan.view) {
             case WELCOME -> "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с первой работой, трудовыми правами и подозрительными предложениями в Санкт-Петербурге.\n\n" + WARNING + "\n\nВыбери тему.";
             case MENU -> "Выбери тему.";
             case MORE_TOPICS -> "Что ещё хочешь узнать?";
             case RIGHTS_MENU -> "Выбери, что узнать о своих правах.";
             case RISKS_MENU -> "Выбери, о какой опасной схеме хочешь узнать.";
-            case EMPLOYER_CARD, MATERIAL -> cards(plan, fragments(plan), false);
-            case SIMPLE, AI -> answer(plan, result);
+            case EMPLOYER_CARD, MATERIAL -> cards(plan, fragments(plan), false, headings, 0);
+            case SIMPLE, AI -> answer(plan, result, headings);
             case CLASSIFY_TOPIC -> throw new IllegalStateException("Topic classification is not resolved");
             case AGE_PROMPT -> "Сколько тебе полных лет? От возраста зависят правила. Можно нажать кнопку или написать число от 14 до 25.";
             case AGE_AGAIN -> "Укажи возраст от 14 до 25 лет или выбери кнопку. Дата рождения не нужна.";
             case VACANCY_PROMPT, VACANCY_TEXT -> "Вставь текст вакансии без имён, телефонов, ссылок и других личных данных. Скриншот или ссылку лучше заменить текстом.";
-            case VACANCY_RESULT -> vacancyResult(plan);
+            case VACANCY_RESULT -> vacancyResult(plan, headings);
             case ASK_PROMPT -> "Напиши вопрос о работе или трудовых правах. Не добавляй ФИО, контакты и реквизиты.";
-            case DANGER -> cards(plan, fragments(plan), false) + "\n\nЕсли тебе угрожают, уйди в безопасное место и обратись за помощью. Открой «Куда обратиться».";
-            case CONTACT_INFO -> contacts(knowledge.version(plan.version));
+            case DANGER -> cards(plan, fragments(plan), false, headings, 0) + "\n\nЕсли тебе угрожают, уйди в безопасное место и обратись за помощью. Открой «Куда обратиться».";
+            case CONTACT_INFO -> contacts(knowledge.version(plan.version), headings);
             case HELP_TEXT -> "Выбирай тему кнопками или напиши вопрос. «Начать» открывает меню, «Назад» возвращает на предыдущий шаг, «Специалист» показывает контакты. Через «Ещё» можно открыть тесты и отзыв.";
             case QUIZ_MENU -> "Выбери входной или итоговый тест. Если начатый тест ещё не закончен, продолжишь с того же вопроса.";
             case QUESTION -> "Вопрос " + (state.attempt.next() + 1) + " из " + state.attempt.total() + ".\n" + quizzes.question(state.attempt).text();
@@ -441,15 +442,19 @@ public class Dialog {
             case OUTSIDE -> "Я отвечаю на вопросы о подработке, трудовых правах и рисках сомнительного заработка. Выбери тему.";
             case NO_MATERIAL -> "Подходящей памятки пока нет. Открой «Куда обратиться», чтобы найти помощь.";
         };
-        if (first && plan.view != View.WELCOME) {
-            body = "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с подработкой и трудовыми правами.\n\n"
-                    + WARNING + "\n\n" + body;
-        }
+        String greeting = first && plan.view != View.WELCOME
+                ? "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с подработкой и трудовыми правами.\n\n" + WARNING + "\n\n"
+                : "";
+        body = greeting + body;
+        int cutoff = body.length();
         if (body.length() > 4000) {
-            body = body.substring(0, body.offsetByCodePoints(0, Math.min(3900, body.codePointCount(0, body.length()))))
-                    + "\n… Открой отдельную памятку в меню.";
+            cutoff = body.offsetByCodePoints(0, Math.min(3900, body.codePointCount(0, body.length())));
+            body = body.substring(0, cutoff) + "\n… Открой отдельную памятку в меню.";
         }
-        return new Reply(body, state.revision, buttons(state));
+        int visibleEnd = cutoff;
+        var bold = headings.stream().map(heading -> new Reply.Bold(heading.start() + greeting.length(), heading.end() + greeting.length()))
+                .filter(heading -> heading.end() <= visibleEnd).toList();
+        return new Reply(body, state.revision, buttons(state), bold);
     }
 
     public static boolean unresolved(Plan plan, Generator.Result result) {
@@ -463,37 +468,41 @@ public class Dialog {
         };
     }
 
-    private String answer(Plan plan, Generator.Result result) {
+    private String answer(Plan plan, Generator.Result result, List<Reply.Bold> headings) {
         var fragments = fragments(plan);
         if (fragments.isEmpty()) {
             return "Пришли вопрос ещё раз, чтобы я мог подобрать памятку.";
         }
         if (result != null && result.status() == Generator.Status.ANSWER) {
             var chosen = fragments.stream().filter(m -> m.id().equals(result.fragmentIds().getFirst())).findFirst().orElseThrow();
-            return result.text() + "\n\n" + sources(knowledge.version(plan.version), List.of(chosen));
+            return cards(plan, List.of(chosen), result.text().equals(chosen.simple()), headings, 0);
         }
         String intro = result != null && result.status() == Generator.Status.CLARIFY
                 ? "Уточни, что именно тебя интересует. Пока посмотри эту памятку.\n\n"
                 : "Вот подходящая памятка. Если вопрос остался, уточни его или открой контакты.\n\n";
-        return intro + cards(plan, List.of(fragments.getFirst()), plan.view == View.SIMPLE);
+        return intro + cards(plan, List.of(fragments.getFirst()), plan.view == View.SIMPLE, headings, intro.length());
     }
 
-    private String vacancyResult(Plan plan) {
+    private String vacancyResult(Plan plan, List<Reply.Bold> headings) {
         List<String> lines = Input.SIGNALS.stream().filter(s -> plan.signals.contains(s.id()))
                 .map(s -> "• " + s.explanation()).toList();
         String intro = lines.isEmpty() ? "По присланному тексту я не нашёл явных признаков из памятки. "
                 + "Это не подтверждает, что предложение безопасно."
                 : "В тексте есть признаки, которые стоит проверить.\n" + String.join("\n", lines);
-        return intro + "\n\n" + cards(plan, fragments(plan), true)
+        return intro + "\n\n" + cards(plan, fragments(plan), true, headings, intro.length() + 2)
                 + "\n\nЕсли сомневаешься или уже вовлечён, открой «Куда обратиться».";
     }
 
-    private String cards(Plan plan, List<Material> materials, boolean simpler) {
+    private String cards(Plan plan, List<Material> materials, boolean simpler, List<Reply.Bold> headings, int offset) {
         if (materials.isEmpty()) {
             return "Памятка недоступна. Открой «Куда обратиться».";
         }
-        String text = String.join("\n\n", materials.stream().map(m -> m.title() + "\n" + (simpler ? m.simple() : m.body())).toList());
-        return text + "\n\n" + sources(knowledge.version(plan.version), materials);
+        var text = new StringBuilder();
+        for (Material material : materials) {
+            appendHeading(text, material.title(), headings, offset);
+            text.append(simpler ? material.simple() : material.body()).append("\n\n");
+        }
+        return text.append(sources(knowledge.version(plan.version), materials)).toString();
     }
 
     private static String sources(Bundle bundle, List<Material> materials) {
@@ -501,10 +510,21 @@ public class Dialog {
                 .map(bundle::source).map(s -> "Источник: " + s.title() + " — " + s.url()).toList());
     }
 
-    private static String contacts(Bundle bundle) {
-        return "Выбери, куда обратиться.\n\n" + String.join("\n\n", bundle.contacts().stream()
-                .map(c -> c.name() + " · " + c.area() + "\n" + c.purpose() + "\n" + c.contact()
-                        + "\n" + bundle.source(c.source()).url()).toList());
+    private static String contacts(Bundle bundle, List<Reply.Bold> headings) {
+        var text = new StringBuilder("Выбери, куда обратиться.");
+        for (var contact : bundle.contacts()) {
+            text.append("\n\n");
+            appendHeading(text, contact.name() + " · " + contact.area(), headings, 0);
+            text.append(contact.purpose()).append('\n').append(contact.contact()).append('\n')
+                    .append(bundle.source(contact.source()).url());
+        }
+        return text.toString();
+    }
+
+    private static void appendHeading(StringBuilder text, String title, List<Reply.Bold> headings, int offset) {
+        int start = text.length() + offset;
+        headings.add(new Reply.Bold(start, start + title.length()));
+        text.append(title).append("\n\n");
     }
 
     private List<Button> buttons(State state) {

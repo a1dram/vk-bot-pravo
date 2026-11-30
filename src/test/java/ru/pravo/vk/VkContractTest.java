@@ -55,6 +55,32 @@ class VkContractTest {
     }
 
     @Test
+    void sendsNativeBoldRangesAndKeepsTheSameIdOnFormattingRejection() {
+        String title = "Как проверить";
+        var reply = new Reply("🙂 " + title + "\n\nВакансия", 7, List.of(),
+                List.of(new Reply.Bold(3, 3 + title.length())));
+        mock.expect(requestTo("https://api.vk.com/method/messages.send")).andExpect(request -> {
+            String body = ((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsString();
+            var format = java.util.Arrays.stream(body.split("&")).filter(pair -> pair.startsWith("format_data="))
+                    .findFirst().orElseThrow().substring("format_data=".length());
+            var item = json.readTree(java.net.URLDecoder.decode(format, java.nio.charset.StandardCharsets.UTF_8))
+                    .path("items").path(0);
+            assertThat(item.path("type").asString()).isEqualTo("bold");
+            assertThat(item.path("offset").asInt()).isEqualTo(2);
+            assertThat(item.path("length").asInt()).isEqualTo(title.length());
+            assertThat(body).contains("random_id=51");
+        }).andRespond(withSuccess("""
+                {"error":{"error_code":100,"error_msg":"format_data contains incorrect JSON"}}
+                """, MediaType.APPLICATION_JSON));
+        mock.expect(requestTo("https://api.vk.com/method/messages.send")).andExpect(request -> {
+            String body = ((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsString();
+            assertThat(body).contains("random_id=51").doesNotContain("format_data");
+        }).andRespond(withSuccess("{\"response\":1}", MediaType.APPLICATION_JSON));
+        api.send(700, 51, reply);
+        mock.verify();
+    }
+
+    @Test
     void followsAllThreeLongPollFailureContracts() {
         String check = "https://lp.vk.com/path?act=a_check&key=synthetic-key&ts=10&wait=20";
         mock.expect(requestTo("https://api.vk.com/method/groups.getLongPollServer"))

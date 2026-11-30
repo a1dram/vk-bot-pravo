@@ -108,14 +108,20 @@ class PilotIntegrationTest {
         assertThat(chat.press("hours").text()).contains("Сколько тебе полных лет");
         assertThat(chat.say("15").text()).contains("5 ч за смену", "2,5 ч за смену");
         chat.say("в меню");
-        assertThat(chat.press("employer").text()).contains("ФНС");
+        Reply employer = chat.press("employer");
+        String title = "Как проверить работодателя и вакансию";
+        assertThat(employer.text()).startsWith(title + "\n\n").contains("ФНС");
+        assertThat(employer.bold()).containsExactly(new Reply.Bold(0, title.length()));
         chat.press("vacancy");
         assertThat(chat.say("https://example.test/abc").text()).contains("Вставь текст");
         assertThat(chat.send("", null, true).text()).contains("Скриншот");
         String vacancy = "Внеси залог за форму, нужно принимать переводы, потом передай код из смс.";
-        String assessment = chat.say(vacancy).text();
+        Reply assessmentReply = chat.say(vacancy);
+        String assessment = assessmentReply.text();
         assertThat(assessment).contains("внести залог", "принимать, пересылать", "Просят предоставить карту",
                 "Банк России", "Куда обратиться").doesNotContain("мошеннический работодатель");
+        assertThat(assessmentReply.bold()).extracting(heading -> assessment.substring(heading.start(), heading.end()))
+                .contains(title);
         chat.say("проверить вакансию");
         assertThat(chat.say("Промоутер на выходные. Оформляем договор. Не нужно принимать переводы.").text())
                 .contains("не нашёл явных признаков", "Проверь компанию").doesNotContain("Просят принимать");
