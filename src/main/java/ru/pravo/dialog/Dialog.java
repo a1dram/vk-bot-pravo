@@ -478,7 +478,11 @@ public class Dialog {
         int visibleEnd = cutoff;
         var bold = headings.stream().map(heading -> new Reply.Bold(heading.start() + greeting.length(), heading.end() + greeting.length()))
                 .filter(heading -> heading.end() <= visibleEnd).toList();
-        return new Reply(body, state.revision, buttons(state), bold);
+        var keyboard = buttons(state);
+        if (plan.view == View.SIMPLE) {
+            keyboard = keyboard.stream().filter(button -> !button.action().equals("simple")).toList();
+        }
+        return new Reply(body, state.revision, keyboard, bold);
     }
 
     public static boolean unresolved(Plan plan, Generator.Result result) {
@@ -568,9 +572,9 @@ public class Dialog {
             case EMPLOYER -> List.of(b("Проверить вакансию", "vacancy"), b("Куда обратиться", "contacts"), backButton(), menu());
             case AGE -> List.of(b("14 лет", "age_14"), b("15 лет", "age_15"), b("16 лет", "age_16"), b("17 лет", "age_17"),
                     b("18 лет", "age_18"), backButton(), menu());
-            case CONTENT, ASK -> List.of(b("Объясни проще", "simple"), b("Куда обратиться", "contacts"),
-                    b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"), backButton(), menu());
-            case RESPONSIBILITY_CONTENT -> List.of(b("Объясни проще", "simple"), b("Куда обратиться", "contacts"), backButton(), menu());
+            case CONTENT, ASK, RESPONSIBILITY_CONTENT -> state.last.isEmpty()
+                    ? List.of(b("Куда обратиться", "contacts"), backButton(), menu())
+                    : List.of(b("Объясни проще", "simple"), b("Куда обратиться", "contacts"), backButton(), menu());
             case QUIZZES -> List.of(b("Входной тест", "before"), b("Итоговый тест", "after"), b("Завершить", "finish"), backButton(), menu());
             case QUIZ -> {
                 List<Button> options = new ArrayList<>(quizzes.question(state.attempt).options().stream()

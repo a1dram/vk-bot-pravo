@@ -38,6 +38,11 @@ class LegalContentTest {
 
         assertThat(send("начать", null).text()).contains("Я правовой помощник «Право доступно каждому»", Dialog.WARNING);
         assertLastRow("Помощь", "Ещё");
+        assertThat(press("first").buttons()).extracting(Reply.Button::action).containsExactly("simple", "contacts", "back", "menu");
+        assertThat(press("simple").buttons()).extracting(Reply.Button::action).containsExactly("contacts", "back", "menu");
+        press("menu");
+        assertThat(press("ask").buttons()).extracting(Reply.Button::action).containsExactly("contacts", "back", "menu");
+        press("menu");
         press("more");
         assertLastRow("В меню");
         press("menu");
