@@ -24,6 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class Dialog {
     public static final String WARNING = "Чат-бот “Право доступно каждому” предоставляет информационно-правовую помощь и не заменяет индивидуальную консультацию юриста. Ответы носят ознакомительный характер. При возникновении сложной правовой ситуации рекомендуется обратиться к профильному специалисту.";
+    private static final String GREETING = "Привет! Я правовой помощник «Право доступно каждому». Помогу разобраться с первой официальной подработкой, не попасться на уловки мошенников (дропперство, закладки) и подскажу, куда обратиться в Питере, если тебя обманули или нарушили твои права.";
+    private static final String MENU_PROMPT = "Выбирай нужный раздел на кнопках внизу 👇";
     private static final Map<String, String> COMMANDS = Map.ofEntries(
             Map.entry("начать", "start"), Map.entry("/start", "start"), Map.entry("старт", "start"),
             Map.entry("помощь", "help"), Map.entry("/help", "help"), Map.entry("оператор", "contacts"),
@@ -42,23 +44,25 @@ public class Dialog {
             Map.entry("courier", "Вербовка на опасную курьерскую работу, неизвестные свёртки и тайники"),
             Map.entry("rights", "С какого возраста разрешена работа, нужно ли согласие и на каких условиях можно устроиться"),
             Map.entry("hours", "Сколько и когда можно работать, продолжительность смен, совмещение с учёбой"),
-            Map.entry("pay", "Оплата уже выполненной работы, задержка зарплаты, расчёт при увольнении"),
-            Map.entry("responsibility", "Наказание и правовые последствия участия в опасной схеме"),
+            Map.entry("pay", "Трудовой договор, испытательный срок, медосмотр, зарплата, штрафы и увольнение"),
+            Map.entry("responsibility", "Наказание и правовые последствия участия в опасной схеме: дропперство, курьеры телефонных мошенников, аренда аккаунтов"),
             Map.entry("contacts", "Куда подать жалобу или обратиться к организации, юристу или службе помощи в Санкт-Петербурге"),
-            Map.entry("orphans", "Помощь детям-сиротам и выпускникам детских домов"));
+            Map.entry("orphans", "Помощь детям-сиротам и выпускникам детских домов: жильё, пособие и бесплатная юридическая помощь"));
 
     public enum Page {
-        HOME, MORE, RIGHTS, RISKS, EMPLOYER, AGE, VACANCY, ASK, QUIZZES, QUIZ, AFTER, FEEDBACK, CONTENT, CONTACTS, HELP
+        HOME, MORE, RIGHTS, RISKS, RESPONSIBILITY, EMPLOYER, AGE, VACANCY, ASK, QUIZZES, QUIZ, AFTER, FEEDBACK,
+        CONTENT, RESPONSIBILITY_CONTENT, CONTACTS, HELP
     }
 
-    private static final Map<String, Page> NAVIGATION = Map.of(
-            "menu", HOME, "more", MORE, "rights", RIGHTS, "risks", RISKS, "employer", EMPLOYER,
-            "ask", ASK, "contacts", CONTACTS, "help", HELP, "quizzes", QUIZZES, "first", CONTENT);
+    private static final Map<String, Page> NAVIGATION = Map.ofEntries(
+            Map.entry("menu", HOME), Map.entry("more", MORE), Map.entry("rights", RIGHTS), Map.entry("risks", RISKS),
+            Map.entry("responsibility", RESPONSIBILITY), Map.entry("employer", EMPLOYER), Map.entry("ask", ASK),
+            Map.entry("contacts", CONTACTS), Map.entry("help", HELP), Map.entry("quizzes", QUIZZES), Map.entry("first", CONTENT));
 
     private record ButtonPress(String action, long revision) {}
 
     public enum View {
-        WELCOME, MENU, MORE_TOPICS, RIGHTS_MENU, RISKS_MENU, EMPLOYER_CARD, AGE_PROMPT, AGE_AGAIN, VACANCY_PROMPT, VACANCY_TEXT,
+        WELCOME, MENU, MORE_TOPICS, RIGHTS_MENU, RISKS_MENU, RESPONSIBILITY_MENU, EMPLOYER_CARD, AGE_PROMPT, AGE_AGAIN, VACANCY_PROMPT, VACANCY_TEXT,
         VACANCY_RESULT, ASK_PROMPT, MATERIAL, SIMPLE, AI, CLASSIFY_TOPIC, DANGER, CONTACT_INFO, HELP_TEXT, QUIZ_MENU, QUESTION, SCORE,
         FINISHED, RATE, RATED, ALREADY_RATED, NO_VISIT, STALE, SKIP, EMPTY, LONG, PRIVATE, UNKNOWN, UNKNOWN_AGAIN, OUTSIDE, NO_MATERIAL
     }
@@ -220,7 +224,14 @@ public class Dialog {
             case "back" -> back(state);
             case "rights" -> plan(state.move(RIGHTS), View.RIGHTS_MENU);
             case "risks" -> plan(state.move(RISKS), View.RISKS_MENU);
-            case "first", "employer", "drop", "courier", "responsibility", "orphans", "hours", "pay" -> topic(state, action, false);
+            case "responsibility" -> plan(state.move(RESPONSIBILITY), View.RESPONSIBILITY_MENU);
+            case "first", "employer", "drop", "courier", "orphans", "hours", "pay" -> topic(state, action, false);
+            case "fraud_schemes" -> {
+                Bundle bundle = knowledge.active();
+                var schemes = bundle.eligible("responsibility").stream().filter(m -> m.id().equals("fraud_schemes")).toList();
+                yield schemes.isEmpty() ? topic(state, bundle, "responsibility", false)
+                        : material(state, bundle, schemes, "responsibility", View.MATERIAL, false, List.of(), List.of());
+            }
             case "contacts" -> new Plan(state.move(CONTACTS).advance(), View.CONTACT_INFO, "contacts",
                     knowledge.active().version(), List.of(), List.of(), false, null);
             case "vacancy" -> plan(state.move(VACANCY), View.VACANCY_PROMPT);
@@ -238,7 +249,8 @@ public class Dialog {
 
     private Plan back(State state) {
         return switch (state.page) {
-            case MORE, EMPLOYER, RIGHTS, RISKS, HOME, AFTER, HELP -> plan(state.move(HOME), View.MENU);
+            case MORE, EMPLOYER, RIGHTS, RISKS, RESPONSIBILITY, HOME, AFTER, HELP -> plan(state.move(HOME), View.MENU);
+            case RESPONSIBILITY_CONTENT -> plan(state.move(RESPONSIBILITY), View.RESPONSIBILITY_MENU);
             case AGE -> plan(state.move(RIGHTS), View.RIGHTS_MENU);
             case VACANCY -> topic(state, "employer", false);
             case QUIZ -> plan(state.move(QUIZZES), View.QUIZ_MENU);
@@ -351,7 +363,8 @@ public class Dialog {
             return plan(state.move(ASK), View.ASK_PROMPT);
         }
         Ref ref = state.last.getFirst();
-        return plan(state.move(CONTENT), View.SIMPLE, knowledge.version(ref.version()).material(ref.id()).topic(),
+        Page next = state.page == RESPONSIBILITY_CONTENT ? RESPONSIBILITY_CONTENT : CONTENT;
+        return plan(state.move(next), View.SIMPLE, knowledge.version(ref.version()).material(ref.id()).topic(),
                 ref.version(), List.of(), List.of(), false);
     }
 
@@ -373,7 +386,12 @@ public class Dialog {
     private Plan material(State state, Bundle bundle, List<Material> materials, String topic, View view,
                           boolean question, List<String> signals, List<String> terms) {
         var refs = materials.stream().map(m -> new Ref(bundle.version(), m.id())).toList();
-        var next = view == View.EMPLOYER_CARD ? EMPLOYER : view == View.AI ? ASK : CONTENT;
+        var next = switch (view) {
+            case EMPLOYER_CARD -> EMPLOYER;
+            case AI -> ASK;
+            case MATERIAL -> state.page == RESPONSIBILITY ? RESPONSIBILITY_CONTENT : CONTENT;
+            default -> CONTENT;
+        };
         return plan(state.context(next, state.age, topic, refs, 0), view, topic, bundle.version(), signals, terms, question);
     }
 
@@ -408,11 +426,11 @@ public class Dialog {
         var state = plan.state;
         List<Reply.Bold> headings = new ArrayList<>();
         String body = switch (plan.view) {
-            case WELCOME -> "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с первой работой, трудовыми правами и подозрительными предложениями в Санкт-Петербурге.\n\n" + WARNING + "\n\nВыбери тему.";
-            case MENU -> "Выбери тему.";
+            case WELCOME, MENU -> GREETING + "\n\n" + (first || plan.view == View.WELCOME ? WARNING + "\n\n" : "") + MENU_PROMPT;
             case MORE_TOPICS -> "Что ещё хочешь узнать?";
             case RIGHTS_MENU -> "Выбери, что узнать о своих правах.";
             case RISKS_MENU -> "Выбери, о какой опасной схеме хочешь узнать.";
+            case RESPONSIBILITY_MENU -> "Здесь собраны памятки о первой работе, подозрительных предложениях и поддержке выпускников детских домов. В памятках указаны статьи законов и ссылки на источники. Выбери тему.";
             case EMPLOYER_CARD, MATERIAL -> cards(plan, fragments(plan), false, headings, 0);
             case SIMPLE, AI -> answer(plan, result, headings);
             case CLASSIFY_TOPIC -> throw new IllegalStateException("Topic classification is not resolved");
@@ -423,7 +441,13 @@ public class Dialog {
             case ASK_PROMPT -> "Напиши вопрос о работе или трудовых правах. Не добавляй ФИО, контакты и реквизиты.";
             case DANGER -> cards(plan, fragments(plan), false, headings, 0) + "\n\nЕсли тебе угрожают, уйди в безопасное место и обратись за помощью. Открой «Куда обратиться».";
             case CONTACT_INFO -> contacts(knowledge.version(plan.version), headings);
-            case HELP_TEXT -> "Выбирай тему кнопками или напиши вопрос. «Начать» открывает меню, «Назад» возвращает на предыдущий шаг, «Специалист» показывает контакты. Через «Ещё» можно открыть тесты и отзыв.";
+            case HELP_TEXT -> """
+                    «Правовая ответственность» — памятки о подработке, опасных схемах и льготах со ссылками на законы.
+                    «Куда обратиться» — телефоны, адреса и ссылки служб помощи в Петербурге.
+                    «Задать вопрос» — опиши ситуацию своими словами. Личные данные оставь у себя.
+                    «Тестирование» — входной и итоговый тесты для проверки знаний.
+
+                    «В меню» открывает главный экран. Через «Ещё» можно завершить посещение и оставить отзыв.""";
             case QUIZ_MENU -> "Выбери входной или итоговый тест. Если начатый тест ещё не закончен, продолжишь с того же вопроса.";
             case QUESTION -> "Вопрос " + (state.attempt.next() + 1) + " из " + state.attempt.total() + ".\n" + quizzes.question(state.attempt).text();
             case SCORE -> "Тест завершён. Правильных ответов: " + state.attempt.score() + " из " + state.attempt.total() + ".";
@@ -442,8 +466,8 @@ public class Dialog {
             case OUTSIDE -> "Я отвечаю на вопросы о подработке, трудовых правах и рисках сомнительного заработка. Выбери тему.";
             case NO_MATERIAL -> "Подходящей памятки пока нет. Открой «Куда обратиться», чтобы найти помощь.";
         };
-        String greeting = first && plan.view != View.WELCOME
-                ? "Привет! Ты в личных сообщениях сообщества ВК. Помогу разобраться с подработкой и трудовыми правами.\n\n" + WARNING + "\n\n"
+        String greeting = first && plan.view != View.WELCOME && plan.view != View.MENU
+                ? GREETING + "\n\n" + WARNING + "\n\n"
                 : "";
         body = greeting + body;
         int cutoff = body.length();
@@ -529,18 +553,24 @@ public class Dialog {
 
     private List<Button> buttons(State state) {
         return switch (state.page) {
-            case HOME -> List.of(b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"),
-                    b("Проверка работодателя", "employer"), b("Ещё", "more"));
+            case HOME -> List.of(b("Правовая ответственность", "responsibility"), b("Куда обратиться", "contacts"),
+                    b("Задать вопрос", "ask"), b("Тестирование", "quizzes"), b("Помощь", "help"), b("Ещё", "more"),
+                    b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"),
+                    b("Проверка работодателя", "employer"));
             case MORE -> List.of(b("Задать вопрос", "ask"), b("Куда обратиться", "contacts"), b("Правовая ответственность", "responsibility"),
                     b("Помощь", "help"), b("Тестирование", "quizzes"), b("Отзыв", "feedback"), b("Завершить", "finish"), menu());
             case RIGHTS -> List.of(b("С какого возраста", "age_rules"), b("Рабочее время", "hours"), b("Оплата и нарушения", "pay"),
                     b("Поддержка выпускников", "orphans"), backButton(), menu());
             case RISKS -> List.of(b("Дропперство", "drop"), b("Вербовка курьеров", "courier"), b("Куда обратиться", "contacts"), backButton(), menu());
+            case RESPONSIBILITY -> List.of(b("Первая подработка", "first"), b("Договор и зарплата", "pay"),
+                    b("Дропперство", "drop"), b("Курьеры-закладчики", "courier"), b("Ловушки и криминал", "fraud_schemes"),
+                    b("Льготы для выпускников", "orphans"), backButton(), menu());
             case EMPLOYER -> List.of(b("Проверить вакансию", "vacancy"), b("Куда обратиться", "contacts"), backButton(), menu());
             case AGE -> List.of(b("14 лет", "age_14"), b("15 лет", "age_15"), b("16 лет", "age_16"), b("17 лет", "age_17"),
                     b("18 лет", "age_18"), backButton(), menu());
             case CONTENT, ASK -> List.of(b("Объясни проще", "simple"), b("Куда обратиться", "contacts"),
                     b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"), backButton(), menu());
+            case RESPONSIBILITY_CONTENT -> List.of(b("Объясни проще", "simple"), b("Куда обратиться", "contacts"), backButton(), menu());
             case QUIZZES -> List.of(b("Входной тест", "before"), b("Итоговый тест", "after"), b("Завершить", "finish"), backButton(), menu());
             case QUIZ -> {
                 List<Button> options = new ArrayList<>(quizzes.question(state.attempt).options().stream()

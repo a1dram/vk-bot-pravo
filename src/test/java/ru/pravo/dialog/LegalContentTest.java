@@ -1,0 +1,69 @@
+package ru.pravo.dialog;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.pravo.knowledge.Knowledge;
+import ru.pravo.knowledge.Knowledge.Bundle;
+import ru.pravo.reporting.Visits;
+import ru.pravo.vk.Reply;
+import ru.pravo.vk.VkMessage;
+import tools.jackson.databind.json.JsonMapper;
+
+class LegalContentTest {
+    private static final Instant NOW = Instant.parse("2026-12-12T12:00:00Z");
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final Knowledge knowledge = mock(Knowledge.class);
+    private final Dialog dialog = new Dialog(knowledge, null, mock(Visits.class), json);
+    private Dialog.State state = Dialog.State.begin();
+    private Reply reply;
+
+    @Test
+    void loadsVerifiedContentAndOpensLegalCardsAndContactsFromTheMainMenu() throws Exception {
+        try (var stream = getClass().getResourceAsStream("/content/starter.json")) {
+            byte[] data = stream.readAllBytes();
+            Bundle bundle = json.readValue(data, Bundle.class);
+            var importer = new Knowledge(null, mock(TransactionTemplate.class), json, Clock.fixed(NOW, ZoneOffset.UTC), null);
+            assertThat(importer.importDocument(data)).isEqualTo(bundle.version());
+            when(knowledge.active()).thenReturn(bundle);
+            when(knowledge.version(bundle.version())).thenReturn(bundle);
+        }
+
+        assertThat(send("начать", null).text()).contains("Я правовой помощник «Право доступно каждому»", Dialog.WARNING);
+        assertThat(press("responsibility").text()).contains("статьи законов");
+        assertThat(press("pay").text()).contains("ст. 136 ТК РФ", "ст. 242 ТК РФ", "ст. 70 ТК РФ", "ст. 269 ТК РФ", "egrul.nalog.ru");
+        press("back");
+        assertThat(press("drop").text()).contains("ст. 187 УК РФ", "ст. 1102 ГК РФ");
+        press("back");
+        assertThat(press("courier").text()).contains("228.1 УК РФ");
+        press("back");
+        assertThat(press("fraud_schemes").text()).contains("ст. 33 и 159 УК РФ", "ст. 272 УК РФ", "13.29.2 КоАП РФ");
+        press("back");
+        assertThat(press("orphans").text()).contains("ст. 8.1", "№ 474-80", "ст. 47");
+        assertThat(press("menu").text()).contains("Я правовой помощник «Право доступно каждому»");
+        assertThat(press("help").text()).contains("Правовая ответственность", "Куда обратиться", "Тестирование");
+        assertThat(press("contacts").text()).contains("8 (800) 444-68-34", "info@anpom.ru", "ул. Репина, д. 10",
+                "8 (812) 746-59-86", "8 (812) 318-26-34", "8 (812) 747-13-40", "8 (800) 2000-122", "112", "102");
+    }
+
+    private Reply press(String action) {
+        assertThat(reply.buttons()).extracting(Reply.Button::action).contains(action);
+        return send("", json.writeValueAsString(Map.of("a", action, "r", reply.revision())));
+    }
+
+    private Reply send(String text, String payload) {
+        boolean first = state.revision() == 0;
+        var plan = dialog.route("test", state, new VkMessage(1, state.revision() + 1, text, payload, false), NOW, false);
+        state = plan.state();
+        reply = dialog.render(plan, null, first);
+        assertThat(reply.text()).doesNotContain("… Открой отдельную памятку");
+        return reply;
+    }
+}
