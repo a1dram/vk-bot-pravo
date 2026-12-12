@@ -448,7 +448,7 @@ public class Dialog {
                     «Тестирование» — входной и итоговый тесты для проверки знаний.
 
                     «В меню» открывает главный экран. Через «Ещё» можно завершить посещение и оставить отзыв.""";
-            case QUIZ_MENU -> "Входной тест проверяет основные правила, итоговый — как ты применяешь их в разных ситуациях. Начатый тест можно продолжить с того же вопроса.";
+            case QUIZ_MENU -> "Входной тест проверяет основные правила, итоговый — как ты применяешь их в разных ситуациях. Тест из текущего набора можно продолжить с того же вопроса.";
             case QUESTION -> "Вопрос " + (state.attempt.next() + 1) + " из " + state.attempt.total() + ".\n" + quizzes.question(state.attempt).text();
             case SCORE -> quizResult(state.attempt, headings);
             case FINISHED -> "Посещение завершено. Можешь оставить отзыв или вернуться к материалам.";
@@ -498,9 +498,11 @@ public class Dialog {
             appendHeading(text, "Разбор ошибок", headings, 0);
             for (var mistake : mistakes) {
                 var question = mistake.question();
-                text.append(mistake.number()).append(". ").append(question.text()).append('\n')
-                        .append("Правильный ответ — «").append(question.correctOptionText()).append("»\n")
-                        .append(question.explanation()).append("\n\n");
+                text.append(mistake.number()).append(". ").append(question.text()).append("\nПравильный ответ — «");
+                int start = text.length();
+                text.append(question.correctOptionText());
+                headings.add(new Reply.Bold(start, text.length()));
+                text.append("»\n").append(question.explanation()).append("\n\n");
             }
         }
         return text.toString().stripTrailing();

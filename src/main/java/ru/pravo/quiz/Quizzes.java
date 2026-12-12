@@ -27,27 +27,27 @@ public class Quizzes {
     }
 
     public Attempt open(String actor, String kind) {
+        var bundle = knowledge.active();
+        String set = bundle.quiz().version();
         var existing = db.sql("""
                 SELECT id,kind,content_version,next_question,score,total FROM quiz_attempt
-                WHERE scope=:scope AND kind=:kind AND finished_at IS NULL
-                """).param("scope", actor).param("kind", kind).query(Quizzes::attempt).optional();
-        return existing.orElseGet(() -> {
-            var bundle = knowledge.active();
-            return db.sql("""
+                WHERE scope=:scope AND kind=:kind AND set_version=:set AND finished_at IS NULL
+                """).param("scope", actor).param("kind", kind).param("set", set).query(Quizzes::attempt).optional();
+        return existing.orElseGet(() -> db.sql("""
                     INSERT INTO quiz_attempt(scope,kind,content_version,set_version,total)
                     VALUES (:scope,:kind,:version,:set,:total)
                     RETURNING id,kind,content_version,next_question,score,total
                     """).param("scope", actor).param("kind", kind).param("version", bundle.version())
-                    .param("set", bundle.quiz().version()).param("total", bundle.quiz().questionsFor(kind).size())
-                    .query(Quizzes::attempt).single();
-        });
+                    .param("set", set).param("total", bundle.quiz().questionsFor(kind).size())
+                    .query(Quizzes::attempt).single());
     }
 
     public Optional<Attempt> answer(String actor, long id, int index, String option, Instant now) {
         var current = db.sql("""
                 SELECT id,kind,content_version,next_question,score,total FROM quiz_attempt
-                WHERE scope=:scope AND id=:id AND next_question=:index AND finished_at IS NULL FOR UPDATE
-                """).param("scope", actor).param("id", id).param("index", index).query(Quizzes::attempt).optional();
+                WHERE scope=:scope AND id=:id AND next_question=:index AND set_version=:set AND finished_at IS NULL FOR UPDATE
+                """).param("scope", actor).param("id", id).param("index", index)
+                .param("set", knowledge.active().quiz().version()).query(Quizzes::attempt).optional();
         return current.flatMap(attempt -> {
             var question = question(attempt);
             if (question.options().stream().noneMatch(o -> o.id().equals(option))) {

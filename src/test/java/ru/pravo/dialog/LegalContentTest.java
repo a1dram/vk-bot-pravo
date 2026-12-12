@@ -58,8 +58,11 @@ class LegalContentTest {
             when(quizzes.mistakes(attempt)).thenReturn(mistakes);
             var score = new Dialog.Plan(Dialog.State.begin().quiz(attempt).move(Dialog.Page.QUIZZES), Dialog.View.SCORE,
                     null, null, List.of(), List.of(), false, null);
-            String text = scoringDialog.render(score, null, false).text();
+            var result = scoringDialog.render(score, null, false);
+            String text = result.text();
             assertThat(text).contains("0 из 8", "Разбор ошибок").hasSizeLessThanOrEqualTo(4000);
+            assertThat(result.bold().stream().skip(1).map(span -> text.substring(span.start(), span.end())))
+                    .containsExactlyElementsOf(questions.stream().map(question -> question.correctOptionText()).toList());
             for (var mistake : mistakes) {
                 var question = mistake.question();
                 assertThat(text).contains(mistake.number() + ". " + question.text(),

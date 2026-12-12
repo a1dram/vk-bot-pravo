@@ -38,6 +38,7 @@ import ru.pravo.ai.Answers;
 import ru.pravo.ai.Generator;
 import ru.pravo.dialog.Dialog;
 import ru.pravo.knowledge.Knowledge;
+import ru.pravo.quiz.Quizzes;
 import ru.pravo.reporting.Report;
 import ru.pravo.reporting.Visits;
 import ru.pravo.vk.Events;
@@ -279,6 +280,35 @@ class PilotIntegrationTest {
         assertThat(db.sql("SELECT count(*) FROM inbound_event WHERE status='SKIPPED'").query(Long.class).single()).isEqualTo(4);
         assertThat(chat.send("", "{}", false).revision()).isEqualTo(risks.revision());
         assertThat(chat.press("drop").text()).contains("Дропперство", "Источник:");
+    }
+
+    @Test
+    void startsTheActiveQuizSetEvenWithAnUnfinishedOldAttempt() {
+        var current = knowledge.active();
+        var oldQuestions = current.quiz().questions().subList(0, 4).stream().map(q ->
+                new Knowledge.Question(q.id(), q.text(), q.options(), q.answer(), null, null)).toList();
+        var oldSet = new Knowledge.QuizSet("legacy-quiz-fixture", oldQuestions, null);
+        var old = new Knowledge.Bundle("demo-legacy-quiz-fixture", true, current.sources(), current.contacts(),
+                current.materials(), oldSet);
+        db.sql("INSERT INTO content_version(version,fingerprint,demo,document) VALUES (:version,'fixture',true,CAST(:document AS jsonb))")
+                .param("version", old.version()).param("document", json.writeValueAsString(old)).update();
+        String scope = "quiz-upgrade-fixture";
+        db.sql("INSERT INTO actor(scope) VALUES (:scope)").param("scope", scope).update();
+        var quizzes = new Quizzes(db, knowledge);
+        for (String kind : List.of("before", "after")) {
+            long oldId = db.sql("""
+                    INSERT INTO quiz_attempt(scope,kind,content_version,set_version,total,next_question)
+                    VALUES (:scope,:kind,:version,:set,4,3) RETURNING id
+                    """).param("scope", scope).param("kind", kind).param("version", old.version()).param("set", oldSet.version())
+                    .query(Long.class).single();
+            var attempt = quizzes.open(scope, kind);
+            assertThat(attempt.id()).isNotEqualTo(oldId);
+            assertThat(attempt.version()).isEqualTo(current.version());
+            assertThat(attempt.next()).isZero();
+            assertThat(attempt.total()).isEqualTo(8);
+            assertThat(quizzes.open(scope, kind)).isEqualTo(attempt);
+            assertThat(quizzes.answer(scope, oldId, 3, oldQuestions.get(3).answer(), START)).isEmpty();
+        }
     }
 
     @Test
