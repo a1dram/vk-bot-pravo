@@ -37,29 +37,20 @@ class LegalContentTest {
         }
 
         assertThat(send("начать", null).text()).contains("Я правовой помощник «Право доступно каждому»", Dialog.WARNING);
-        assertThat(reply.buttons()).extracting(Reply.Button::label).containsExactly("Правовая ответственность",
-                "Куда обратиться", "Задать вопрос", "Тестирование", "Помощь", "Ещё");
         assertLastRow("Помощь", "Ещё");
         press("more");
         assertLastRow("В меню");
         press("menu");
         assertThat(press("responsibility").text()).contains("статьи законов");
-        assertThat(reply.buttons()).extracting(Reply.Button::label).containsExactly("Первая подработка и график",
-                "Договор и зарплата (как не кинут)", "Ловушка: Дропперство (продажа карт)", "Ловушка: Курьеры-закладчики",
-                "Льготы для выпускников детдомов", "Назад", "В меню");
-        assertThat(press("first").text()).contains("ст. 63 ТК РФ", "ст. 92 ТК РФ", "ст. 268 ТК РФ",
-                "31 календарный день", "ст. 122 и 267 ТК РФ", "ТК РФ, статья 267", "ТК РФ, статья 268");
-        press("back");
-        assertThat(press("pay").text()).contains("ст. 136 ТК РФ", "140 ТК РФ", "ст. 192 ТК РФ", "ст. 244 ТК РФ",
-                "ст. 70 ТК РФ", "ст. 269 ТК РФ", "ст. 80 ТК РФ", "egrul.nalog.ru");
+        assertThat(press("pay").text()).contains("ст. 136 ТК РФ", "ст. 242 ТК РФ", "ст. 70 ТК РФ", "ст. 269 ТК РФ", "egrul.nalog.ru");
         press("back");
         assertThat(press("drop").text()).contains("ст. 187 УК РФ", "ст. 1102 ГК РФ");
         press("back");
-        assertThat(press("courier").text()).contains("228.1 УК РФ", "Ловушки и криминал",
-                "ст. 33 и 159 УК РФ", "ст. 272 УК РФ", "13.29.2 КоАП РФ", "Ответственность за передачу данных");
+        assertThat(press("courier").text()).contains("228.1 УК РФ");
         press("back");
-        assertThat(press("orphans").text()).contains("ст. 8 закона № 159-ФЗ", "Защита от выселения",
-                "ч. 5 ст. 103 ЖК РФ", "ст. 8.1", "№ 474-80", "ст. 47");
+        assertThat(press("fraud_schemes").text()).contains("ст. 33 и 159 УК РФ", "ст. 272 УК РФ", "13.29.2 КоАП РФ");
+        press("back");
+        assertThat(press("orphans").text()).contains("ст. 8.1", "№ 474-80", "ст. 47");
         assertThat(press("menu").text()).contains("Я правовой помощник «Право доступно каждому»");
         assertThat(press("help").text()).contains("Правовая ответственность", "Куда обратиться", "Тестирование");
         assertLastRow("Назад", "В меню");

@@ -32,14 +32,13 @@ public class Dialog {
             Map.entry("специалист", "contacts"), Map.entry("куда обратиться", "contacts"),
             Map.entry("назад", "back"), Map.entry("в меню", "menu"), Map.entry("меню", "menu"),
             Map.entry("первая подработка", "first"), Map.entry("проверить вакансию", "vacancy"),
-            Map.entry("первая подработка и график", "first"),
             Map.entry("дропперство", "drop"), Map.entry("объясни проще", "simple"),
             Map.entry("можно проще", "simple"), Map.entry("завершить", "finish"), Map.entry("отзыв", "feedback"),
             Map.entry("тестирование", "quizzes"), Map.entry("задать вопрос", "ask"), Map.entry("мои права", "rights"),
             Map.entry("опасные схемы", "risks"), Map.entry("проверка работодателя", "employer"),
             Map.entry("правовая ответственность", "responsibility"));
     private static final Map<String, String> TOPICS = Map.ofEntries(
-            Map.entry("first", "Первая подработка, оформление договора, работа подростков в выходные и праздники, отпуск до 18 лет"),
+            Map.entry("first", "Как начать зарабатывать, найти первую работу или подработку, оформить трудовой договор"),
             Map.entry("employer", "Как проверить компанию, приглашение на работу и условия до выхода на работу"),
             Map.entry("drop", "Дропперство, подозрительные переводы, чужие деньги, банковский счёт и карта"),
             Map.entry("courier", "Вербовка на опасную курьерскую работу, неизвестные свёртки и тайники"),
@@ -281,12 +280,6 @@ public class Dialog {
                 || (state.age != null && m.minAge() <= state.age && state.age <= m.maxAge())).limit(2).toList();
         if (matches.isEmpty()) {
             return plan(state.move(RIGHTS), View.NO_MATERIAL);
-        }
-        if (state.page == RESPONSIBILITY && topic.equals("courier") && matches.size() == 1) {
-            var combined = new ArrayList<>(matches);
-            bundle.eligible("responsibility").stream().filter(m -> m.id().equals("fraud_schemes") && m.minAge() == null)
-                    .findFirst().ifPresent(combined::add);
-            matches = combined;
         }
         return material(state, bundle, matches, topic, topic.equals("employer") ? View.EMPLOYER_CARD : View.MATERIAL, question, List.of(), List.of());
     }
@@ -561,16 +554,17 @@ public class Dialog {
     private List<Button> buttons(State state) {
         return switch (state.page) {
             case HOME -> List.of(b("Правовая ответственность", "responsibility"), b("Куда обратиться", "contacts"),
-                    b("Задать вопрос", "ask"), b("Тестирование", "quizzes"), b("Помощь", "help"), b("Ещё", "more"));
-            case MORE -> List.of(b("Мои права", "rights"), b("Проверка работодателя", "employer"),
-                    b("Опасные схемы", "risks"), b("Отзыв", "feedback"), b("Завершить", "finish"), menu());
+                    b("Задать вопрос", "ask"), b("Тестирование", "quizzes"),
+                    b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"),
+                    b("Проверка работодателя", "employer"), b("Помощь", "help"), b("Ещё", "more"));
+            case MORE -> List.of(b("Задать вопрос", "ask"), b("Куда обратиться", "contacts"), b("Правовая ответственность", "responsibility"),
+                    b("Помощь", "help"), b("Тестирование", "quizzes"), b("Отзыв", "feedback"), b("Завершить", "finish"), menu());
             case RIGHTS -> List.of(b("С какого возраста", "age_rules"), b("Рабочее время", "hours"), b("Оплата и нарушения", "pay"),
                     b("Поддержка выпускников", "orphans"), backButton(), menu());
-            case RISKS -> List.of(b("Дропперство", "drop"), b("Вербовка курьеров", "courier"), b("Ловушки и криминал", "fraud_schemes"),
-                    b("Куда обратиться", "contacts"), backButton(), menu());
-            case RESPONSIBILITY -> List.of(b("Первая подработка и график", "first"), b("Договор и зарплата (как не кинут)", "pay"),
-                    b("Ловушка: Дропперство (продажа карт)", "drop"), b("Ловушка: Курьеры-закладчики", "courier"),
-                    b("Льготы для выпускников детдомов", "orphans"), backButton(), menu());
+            case RISKS -> List.of(b("Дропперство", "drop"), b("Вербовка курьеров", "courier"), b("Куда обратиться", "contacts"), backButton(), menu());
+            case RESPONSIBILITY -> List.of(b("Первая подработка", "first"), b("Договор и зарплата", "pay"),
+                    b("Дропперство", "drop"), b("Курьеры-закладчики", "courier"), b("Ловушки и криминал", "fraud_schemes"),
+                    b("Льготы для выпускников", "orphans"), backButton(), menu());
             case EMPLOYER -> List.of(b("Проверить вакансию", "vacancy"), b("Куда обратиться", "contacts"), backButton(), menu());
             case AGE -> List.of(b("14 лет", "age_14"), b("15 лет", "age_15"), b("16 лет", "age_16"), b("17 лет", "age_17"),
                     b("18 лет", "age_18"), backButton(), menu());

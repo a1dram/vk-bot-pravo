@@ -97,21 +97,17 @@ class PilotIntegrationTest {
     void followsNavigationAgeSourcesVacancyContactsAndFallback(CapturedOutput logs) throws Exception {
         var chat = new Chat(887700011L);
         assertThat(chat.say("  НАЧАТЬ ").text()).contains(Dialog.WARNING, "Я правовой помощник «Право доступно каждому»");
-        chat.press("responsibility");
         assertThat(chat.press("first").text()).contains("трудового договора", "https://");
         assertThat(chat.press("simple").text()).contains("Попроси трудовой договор", "Источник:");
         chat.say("в меню");
-        chat.press("more");
         chat.press("rights");
         assertThat(chat.press("age_rules").text()).contains("Сколько тебе полных лет");
         assertThat(chat.say("15").text()).contains("общее образование", "Источник:");
         chat.say("в меню");
-        chat.press("more");
         chat.press("rights");
         assertThat(chat.press("hours").text()).contains("Сколько тебе полных лет");
         assertThat(chat.say("15").text()).contains("5 ч за смену", "2,5 ч за смену");
         chat.say("в меню");
-        chat.press("more");
         Reply employer = chat.press("employer");
         String title = "Как проверить работодателя и вакансию";
         assertThat(employer.text()).startsWith(title + "\n\n").contains("ФНС");
@@ -272,16 +268,16 @@ class PilotIntegrationTest {
     void burstsOfOldNavigationButtonsProduceOneReplyAndKeepTheNewKeyboard() throws Exception {
         var chat = new Chat(205);
         chat.say("начать");
-        String oldResponsibility = chat.payload("responsibility");
+        String oldRisks = chat.payload("risks");
         chat.say("в меню");
-        Reply responsibility = chat.send("", oldResponsibility, false);
-        assertThat(responsibility.text()).contains("статьи законов");
+        Reply risks = chat.send("", oldRisks, false);
+        assertThat(risks.text()).contains("опасной схеме");
         for (int repeat = 0; repeat < 4; repeat++) {
-            assertThat(chat.send("", oldResponsibility, false)).isNull();
+            assertThat(chat.send("", oldRisks, false)).isNull();
         }
-        assertThat(chat.last).isSameAs(responsibility);
+        assertThat(chat.last).isSameAs(risks);
         assertThat(db.sql("SELECT count(*) FROM inbound_event WHERE status='SKIPPED'").query(Long.class).single()).isEqualTo(4);
-        assertThat(chat.send("", "{}", false).revision()).isEqualTo(responsibility.revision());
+        assertThat(chat.send("", "{}", false).revision()).isEqualTo(risks.revision());
         assertThat(chat.press("drop").text()).contains("Дропперство", "Источник:");
     }
 
