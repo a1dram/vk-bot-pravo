@@ -51,7 +51,7 @@ import tools.jackson.databind.json.JsonMapper;
 class PilotIntegrationTest {
     @Container
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18.4");
-    private static final Instant START = Instant.parse("2026-11-30T12:00:00Z");
+    private static final Instant START = Instant.parse("2026-12-12T12:00:00Z");
     private static final long GROUP = 59;
 
     @DynamicPropertySource
@@ -314,7 +314,8 @@ class PilotIntegrationTest {
         chat.say("в меню");
         clock.now.set(START.plusSeconds(6000));
         new Chat(1234).say("в меню");
-        var rows = report.rows(LocalDate.parse("2026-11-30"), LocalDate.parse("2026-12-01"));
+        var day = LocalDate.ofInstant(START, java.time.ZoneOffset.UTC);
+        var rows = report.rows(day, day.plusDays(1));
         assertThat(rows).contains(List.of("Посещения", "Уникальные пользователи", "2"),
                 List.of("Посещения", "Всего", "3"), List.of("Посещения", "Повторные визиты", "1"),
                 List.of("Посещения", "Завершённые", "1"), List.of("Посещения", "Незавершённые", "1"),
