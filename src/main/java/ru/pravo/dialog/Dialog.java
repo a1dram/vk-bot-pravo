@@ -554,9 +554,9 @@ public class Dialog {
     private List<Button> buttons(State state) {
         return switch (state.page) {
             case HOME -> List.of(b("Правовая ответственность", "responsibility"), b("Куда обратиться", "contacts"),
-                    b("Задать вопрос", "ask"), b("Тестирование", "quizzes"), b("Помощь", "help"), b("Ещё", "more"),
+                    b("Задать вопрос", "ask"), b("Тестирование", "quizzes"),
                     b("Первая подработка", "first"), b("Мои права", "rights"), b("Опасные схемы", "risks"),
-                    b("Проверка работодателя", "employer"));
+                    b("Проверка работодателя", "employer"), b("Помощь", "help"), b("Ещё", "more"));
             case MORE -> List.of(b("Задать вопрос", "ask"), b("Куда обратиться", "contacts"), b("Правовая ответственность", "responsibility"),
                     b("Помощь", "help"), b("Тестирование", "quizzes"), b("Отзыв", "feedback"), b("Завершить", "finish"), menu());
             case RIGHTS -> List.of(b("С какого возраста", "age_rules"), b("Рабочее время", "hours"), b("Оплата и нарушения", "pay"),
@@ -582,7 +582,8 @@ public class Dialog {
             case AFTER -> List.of(b("Отзыв", "feedback"), b("Первая подработка", "first"), menu());
             case FEEDBACK -> List.of(b("Полезно", "rate_positive"), b("Частично", "rate_partial"),
                     b("Не помогло", "rate_negative"), backButton(), menu());
-            case HELP, CONTACTS, VACANCY -> List.of(b("Куда обратиться", "contacts"), backButton(), menu());
+            case CONTACTS -> List.of(backButton(), menu());
+            case HELP, VACANCY -> List.of(b("Куда обратиться", "contacts"), backButton(), menu());
         };
     }
 

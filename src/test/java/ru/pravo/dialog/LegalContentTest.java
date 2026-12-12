@@ -37,6 +37,10 @@ class LegalContentTest {
         }
 
         assertThat(send("начать", null).text()).contains("Я правовой помощник «Право доступно каждому»", Dialog.WARNING);
+        assertLastRow("Помощь", "Ещё");
+        press("more");
+        assertLastRow("В меню");
+        press("menu");
         assertThat(press("responsibility").text()).contains("статьи законов");
         assertThat(press("pay").text()).contains("ст. 136 ТК РФ", "ст. 242 ТК РФ", "ст. 70 ТК РФ", "ст. 269 ТК РФ", "egrul.nalog.ru");
         press("back");
@@ -49,8 +53,19 @@ class LegalContentTest {
         assertThat(press("orphans").text()).contains("ст. 8.1", "№ 474-80", "ст. 47");
         assertThat(press("menu").text()).contains("Я правовой помощник «Право доступно каждому»");
         assertThat(press("help").text()).contains("Правовая ответственность", "Куда обратиться", "Тестирование");
+        assertLastRow("Назад", "В меню");
         assertThat(press("contacts").text()).contains("8 (800) 444-68-34", "info@anpom.ru", "ул. Репина, д. 10",
                 "8 (812) 746-59-86", "8 (812) 318-26-34", "8 (812) 747-13-40", "8 (800) 2000-122", "112", "102");
+        assertThat(reply.buttons()).extracting(Reply.Button::action).containsExactly("back", "menu");
+    }
+
+    private void assertLastRow(String... labels) {
+        var rows = json.readTree(reply.keyboard(json)).path("buttons");
+        var last = rows.path(rows.size() - 1);
+        assertThat(last.size()).isEqualTo(labels.length);
+        for (int i = 0; i < labels.length; i++) {
+            assertThat(last.path(i).path("action").path("label").asString()).isEqualTo(labels[i]);
+        }
     }
 
     private Reply press(String action) {

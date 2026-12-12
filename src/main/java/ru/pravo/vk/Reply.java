@@ -21,13 +21,26 @@ public record Reply(String text, long revision, List<Button> buttons, List<Bold>
 
     public String keyboard(JsonMapper json) {
         List<List<Map<String, Object>>> rows = new ArrayList<>();
-        for (int i = 0; i < buttons.size(); i += 2) {
-            rows.add(buttons.subList(i, Math.min(i + 2, buttons.size())).stream().map(button ->
-                    Map.<String, Object>of("color", "secondary", "action", Map.of(
-                            "type", "text", "label", button.label,
-                            "payload", json.writeValueAsString(Map.of("r", revision, "a", button.action))))).toList());
+        int contentEnd = buttons.size();
+        if (contentEnd > 0 && "menu".equals(buttons.getLast().action())) {
+            contentEnd--;
+            if (contentEnd > 0 && "back".equals(buttons.get(contentEnd - 1).action())) {
+                contentEnd--;
+            }
+        }
+        for (int i = 0; i < contentEnd; i += 2) {
+            rows.add(keyboardRow(buttons.subList(i, Math.min(i + 2, contentEnd)), json));
+        }
+        if (contentEnd < buttons.size()) {
+            rows.add(keyboardRow(buttons.subList(contentEnd, buttons.size()), json));
         }
         return json.writeValueAsString(Map.of("one_time", false, "buttons", rows));
+    }
+
+    private List<Map<String, Object>> keyboardRow(List<Button> row, JsonMapper json) {
+        return row.stream().map(button -> Map.<String, Object>of("color", "secondary", "action", Map.of(
+                "type", "text", "label", button.label,
+                "payload", json.writeValueAsString(Map.of("r", revision, "a", button.action))))).toList();
     }
 
     @Override
