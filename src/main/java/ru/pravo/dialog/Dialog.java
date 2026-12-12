@@ -448,9 +448,9 @@ public class Dialog {
                     «Тестирование» — входной и итоговый тесты для проверки знаний.
 
                     «В меню» открывает главный экран. Через «Ещё» можно завершить посещение и оставить отзыв.""";
-            case QUIZ_MENU -> "Выбери входной или итоговый тест. Если начатый тест ещё не закончен, продолжишь с того же вопроса.";
+            case QUIZ_MENU -> "Входной тест проверяет основные правила, итоговый — как ты применяешь их в разных ситуациях. Начатый тест можно продолжить с того же вопроса.";
             case QUESTION -> "Вопрос " + (state.attempt.next() + 1) + " из " + state.attempt.total() + ".\n" + quizzes.question(state.attempt).text();
-            case SCORE -> "Тест завершён. Правильных ответов: " + state.attempt.score() + " из " + state.attempt.total() + ".";
+            case SCORE -> quizResult(state.attempt, headings);
             case FINISHED -> "Посещение завершено. Можешь оставить отзыв или вернуться к материалам.";
             case RATE -> "Насколько полезным было последнее завершённое посещение?";
             case RATED -> "Спасибо, отзыв принят.";
@@ -487,6 +487,23 @@ public class Dialog {
 
     public static boolean unresolved(Plan plan, Generator.Result result) {
         return plan.question && plan.generation() && (result == null || result.status() != Generator.Status.ANSWER);
+    }
+
+    private String quizResult(Quizzes.Attempt attempt, List<Reply.Bold> headings) {
+        var text = new StringBuilder("Тест завершён. Правильных ответов — ")
+                .append(attempt.score()).append(" из ").append(attempt.total()).append('.');
+        var mistakes = quizzes.mistakes(attempt);
+        if (!mistakes.isEmpty()) {
+            text.append("\n\n");
+            appendHeading(text, "Разбор ошибок", headings, 0);
+            for (var mistake : mistakes) {
+                var question = mistake.question();
+                text.append(mistake.number()).append(". ").append(question.text()).append('\n')
+                        .append("Правильный ответ — «").append(question.correctOptionText()).append("»\n")
+                        .append(question.explanation()).append("\n\n");
+            }
+        }
+        return text.toString().stripTrailing();
     }
 
     public static boolean deliversGuidance(Plan plan) {

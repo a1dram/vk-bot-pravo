@@ -7,11 +7,15 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.pravo.knowledge.Knowledge;
 import ru.pravo.knowledge.Knowledge.Bundle;
+import ru.pravo.knowledge.Knowledge.QuizSet;
+import ru.pravo.quiz.Quizzes;
 import ru.pravo.reporting.Visits;
 import ru.pravo.vk.Reply;
 import ru.pravo.vk.VkMessage;
@@ -24,6 +28,45 @@ class LegalContentTest {
     private final Dialog dialog = new Dialog(knowledge, null, mock(Visits.class), json);
     private Dialog.State state = Dialog.State.begin();
     private Reply reply;
+
+    @Test
+    void preservesTheOldQuizFormatAndQuestions() {
+        String oldQuiz = """
+                {"version":"legacy","questions":[{"id":"test","text":"Вопрос","options":[
+                {"id":"a","text":"Ответ A"},{"id":"b","text":"Ответ Б"}],"answer":"a"}]}
+                """;
+        var parsed = json.readValue(oldQuiz, QuizSet.class);
+        assertThat(parsed.questionsFor("after")).isEqualTo(parsed.questionsFor("before"));
+        assertThat(json.readTree(json.writeValueAsString(parsed))).isEqualTo(json.readTree(oldQuiz));
+    }
+
+    @Test
+    void showsTheCorrectAnswerForEachMistakeWithoutCuttingOffTheResult() throws Exception {
+        QuizSet quiz;
+        try (var stream = getClass().getResourceAsStream("/content/starter.json")) {
+            quiz = json.readValue(stream, Bundle.class).quiz();
+        }
+        var quizzes = mock(Quizzes.class);
+        var scoringDialog = new Dialog(knowledge, quizzes, mock(Visits.class), json);
+        for (String kind : List.of("before", "after")) {
+            var questions = quiz.questionsFor(kind);
+            var attempt = new Quizzes.Attempt(1, kind, "test", questions.size(), 0, questions.size());
+            var mistakes = new ArrayList<Quizzes.Mistake>();
+            for (int i = 0; i < questions.size(); i++) {
+                mistakes.add(new Quizzes.Mistake(i + 1, questions.get(i)));
+            }
+            when(quizzes.mistakes(attempt)).thenReturn(mistakes);
+            var score = new Dialog.Plan(Dialog.State.begin().quiz(attempt).move(Dialog.Page.QUIZZES), Dialog.View.SCORE,
+                    null, null, List.of(), List.of(), false, null);
+            String text = scoringDialog.render(score, null, false).text();
+            assertThat(text).contains("0 из 8", "Разбор ошибок").hasSizeLessThanOrEqualTo(4000);
+            for (var mistake : mistakes) {
+                var question = mistake.question();
+                assertThat(text).contains(mistake.number() + ". " + question.text(),
+                        "Правильный ответ — «" + question.correctOptionText() + "»", question.explanation());
+            }
+        }
+    }
 
     @Test
     void loadsVerifiedContentAndOpensLegalCardsAndContactsFromTheMainMenu() throws Exception {

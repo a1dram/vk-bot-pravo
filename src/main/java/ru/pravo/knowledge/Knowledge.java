@@ -1,5 +1,6 @@
 package ru.pravo.knowledge;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -37,8 +38,19 @@ public class Knowledge implements ApplicationRunner {
                            String body, String simple, List<String> aliases, List<String> sources,
                            LocalDate verifiedOn, String status) {}
     public record Option(String id, String text) {}
-    public record Question(String id, String text, List<Option> options, String answer) {}
-    public record QuizSet(String version, List<Question> questions) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Question(String id, String text, List<Option> options, String answer, String materialId, String explanation) {
+        public String correctOptionText() {
+            return options.stream().filter(option -> option.id.equals(answer)).findFirst().orElseThrow().text;
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record QuizSet(String version, List<Question> questions, List<Question> finalQuestions) {
+        public List<Question> questionsFor(String kind) {
+            return "after".equals(kind) && finalQuestions != null ? finalQuestions : questions;
+        }
+    }
     public record Bundle(String version, boolean demo, List<Source> sources, List<Contact> contacts,
                          List<Material> materials, QuizSet quiz) {
         public Material material(String id) {
@@ -220,16 +232,31 @@ public class Knowledge implements ApplicationRunner {
                 group.add(m);
             }
         }
-        require(b.quiz != null && pattern(b.quiz.version, VERSION), "quiz version");
-        require(b.quiz.questions != null && b.quiz.questions.size() >= 2 && b.quiz.questions.size() <= 10, "quiz size");
-        for (Question q : unique(b.quiz.questions, Question::id, "questions").values()) {
-            require(nonempty(q.text, 350) && q.options != null && q.options.size() >= 2 && q.options.size() <= 4, "question");
-            var options = unique(q.options, Option::id, "options");
-            require(options.containsKey(q.answer) && options.values().stream().allMatch(o -> nonempty(o.text, 40)), "question options");
-        }
         if (!b.demo) {
             validateCoverage(b);
         }
+        require(b.quiz != null && pattern(b.quiz.version, VERSION), "quiz version");
+        Set<String> reviewedMaterials = b.eligible(null).stream().map(Material::id).collect(Collectors.toSet());
+        boolean separateForms = b.quiz.finalQuestions != null;
+        var entryIds = validateQuestions(b.quiz.questions, reviewedMaterials, separateForms);
+        if (separateForms) {
+            var finalIds = validateQuestions(b.quiz.finalQuestions, reviewedMaterials, true);
+            require(java.util.Collections.disjoint(entryIds, finalIds), "questions shared between quiz forms");
+        }
+    }
+
+    private static Set<String> validateQuestions(List<Question> questions, Set<String> reviewedMaterials, boolean reviewRequired) {
+        require(questions != null && questions.size() >= 2 && questions.size() <= 10, "quiz size");
+        var byId = unique(questions, Question::id, "questions");
+        for (Question q : byId.values()) {
+            require(nonempty(q.text, 350) && q.options != null && q.options.size() >= 2 && q.options.size() <= 4, "question");
+            var options = unique(q.options, Option::id, "options");
+            require(options.containsKey(q.answer) && options.values().stream().allMatch(o -> nonempty(o.text, 40)), "question options");
+            if (reviewRequired || q.explanation != null || q.materialId != null) {
+                require(nonempty(q.text, 130) && nonempty(q.explanation, 180) && reviewedMaterials.contains(q.materialId), "question review");
+            }
+        }
+        return byId.keySet();
     }
 
     private static void validateCoverage(Bundle b) {

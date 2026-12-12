@@ -106,13 +106,24 @@ public class Report {
 
         var results = db.sql("""
                 WITH first AS (
-                    SELECT DISTINCT ON (scope,kind) scope,kind,set_version,total,score,finished_at
-                    FROM quiz_attempt WHERE finished_at IS NOT NULL ORDER BY scope,kind,finished_at,id
+                    SELECT DISTINCT ON (scope,kind,set_version) scope,kind,set_version,content_version,total,score,finished_at
+                    FROM quiz_attempt WHERE finished_at IS NOT NULL ORDER BY scope,kind,set_version,finished_at,id
+                ), pairs AS (
+                    SELECT b.scope,a.set_version,a.finished_at,100.0*b.score/b.total baseline,100.0*a.score/a.total final,
+                        COALESCE(jsonb_typeof(c.document->'quiz'->'finalQuestions')='array',false) different_forms
+                    FROM first b JOIN first a ON b.scope=a.scope AND b.set_version=a.set_version
+                    JOIN content_version c ON c.version=b.content_version
+                    WHERE b.kind='before' AND a.kind='after' AND b.finished_at<=a.finished_at
+                ), first_pairs AS (
+                    SELECT DISTINCT ON (scope,different_forms) * FROM pairs ORDER BY scope,different_forms,finished_at,set_version
                 )
-                SELECT count(*) pairs, avg(100.0*b.score/b.total) baseline, avg(100.0*a.score/a.total) final
-                FROM first b JOIN first a ON b.scope=a.scope AND b.set_version=a.set_version
-                WHERE b.kind='before' AND a.kind='after' AND b.finished_at<=a.finished_at
-                    AND a.finished_at>=:start AND a.finished_at<:end
+                SELECT count(*) FILTER (WHERE NOT different_forms) pairs,
+                    avg(baseline) FILTER (WHERE NOT different_forms) baseline,
+                    avg(final) FILTER (WHERE NOT different_forms) final,
+                    count(*) FILTER (WHERE different_forms) level_pairs,
+                    avg(baseline) FILTER (WHERE different_forms) level_baseline,
+                    avg(final) FILTER (WHERE different_forms) level_final
+                FROM first_pairs WHERE finished_at>=:start AND finished_at<:end
                 """).param("start", start).param("end", end).query().singleRow();
         BigDecimal baseline = (BigDecimal) results.get("baseline");
         BigDecimal finalScore = (BigDecimal) results.get("final");
@@ -123,6 +134,9 @@ public class Report {
         row(out, "Тесты", "Изменение, процентных пунктов", rounded(delta));
         row(out, "Тесты", "Относительный рост, %", delta == null || baseline.signum() == 0
                 ? NO_DATA : rounded(delta.movePointRight(2).divide(baseline, 2, RoundingMode.HALF_UP)));
+        row(out, "Тесты разных уровней", "Завершили оба теста", results.get("level_pairs"));
+        row(out, "Тесты разных уровней", "Средний результат входного, %", rounded((BigDecimal) results.get("level_baseline")));
+        row(out, "Тесты разных уровней", "Средний результат итогового, %", rounded((BigDecimal) results.get("level_final")));
         return out;
     }
 

@@ -282,11 +282,11 @@ class PilotIntegrationTest {
     }
 
     @Test
-    void resumesQuizzesIgnoresOldButtonsAndExportsOneComparablePairAndFeedback() throws Exception {
+    void resumesQuizzesIgnoresOldButtonsExplainsMistakesAndExportsScoresByLevel() throws Exception {
         var chat = new Chat(24680);
         chat.say("начать");
         chat.say("тестирование");
-        chat.press("before");
+        assertThat(chat.press("before").text()).contains("Вопрос 1 из 8", "перед первой официальной сменой");
         String previousButton = chat.payload("answer_contract");
         chat.press("answer_contract");
         Reply nextQuestion = chat.last;
@@ -297,12 +297,25 @@ class PilotIntegrationTest {
         assertThat(chat.press("before").text()).contains("Вопрос 2");
         chat.press("answer_share");
         chat.press("answer_inspect");
-        assertThat(chat.press("answer_same").text()).contains("2 из 4");
-        chat.press("after");
-        chat.press("answer_contract");
-        chat.press("answer_decline");
-        chat.press("answer_inspect");
-        assertThat(chat.press("answer_limits").text()).contains("4 из 4");
+        chat.press("answer_same");
+        chat.press("answer_registry");
+        chat.press("answer_employer");
+        chat.press("answer_refuse");
+        assertThat(chat.press("answer_housing").text()).contains("6 из 8", "Разбор ошибок",
+                "2. За вознаграждение", "Правильный ответ — «Отказаться и не передавать»", "Через твою карту",
+                "4. Почему для расчёта", "допустимое время сокращается")
+                .doesNotContain("1. Что лучше попросить");
+        assertThat(chat.press("after").text()).contains("Вопрос 1 из 8", "неделю испытания");
+        chat.press("answer_three");
+        chat.press("answer_holiday");
+        chat.press("answer_day");
+        chat.press("answer_neither");
+        chat.press("answer_bank");
+        chat.press("answer_complicity");
+        chat.press("answer_secure");
+        assertThat(chat.press("answer_at_23").text()).contains("7 из 8", "Разбор ошибок",
+                "2. Тебе 15", "«2,5 ч за смену и 12 ч в неделю»", "Ограничения на каникулы выше.")
+                .doesNotContain("1. Тебе 16");
         chat.say("оператор");
         clock.now.set(START.plusSeconds(60));
         chat.say("завершить");
@@ -320,9 +333,11 @@ class PilotIntegrationTest {
                 List.of("Посещения", "Всего", "3"), List.of("Посещения", "Повторные визиты", "1"),
                 List.of("Посещения", "Завершённые", "1"), List.of("Посещения", "Незавершённые", "1"),
                 List.of("Посещения", "Активные", "1"), List.of("Посещения", "Получили памятку или контакты за 5 минут", "1"),
-                List.of("Отзывы", "Положительные, %", "100"), List.of("Тесты", "Сопоставимых пар", "1"),
-                List.of("Тесты", "Средний результат до, %", "50"), List.of("Тесты", "Средний результат после, %", "100"),
-                List.of("Тесты", "Изменение, процентных пунктов", "50"), List.of("Тесты", "Относительный рост, %", "100"));
+                List.of("Отзывы", "Положительные, %", "100"), List.of("Тесты", "Сопоставимых пар", "0"),
+                List.of("Тесты", "Относительный рост, %", "Нет данных"),
+                List.of("Тесты разных уровней", "Завершили оба теста", "1"),
+                List.of("Тесты разных уровней", "Средний результат входного, %", "75"),
+                List.of("Тесты разных уровней", "Средний результат итогового, %", "87.5"));
         StringWriter csv = new StringWriter();
         Report.write(rows, csv);
         assertThat(csv.toString()).startsWith("\ufeff\"Раздел\",\"Показатель\",\"Значение\"\r\n")
