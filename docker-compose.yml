@@ -37,6 +37,7 @@ services:
 
   db:
     image: postgres:18.4@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+    command: ["postgres", "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0"]
     environment:
       POSTGRES_DB: ${DB_NAME:-pravo}
       POSTGRES_USER: ${DB_USER:-pravo}
