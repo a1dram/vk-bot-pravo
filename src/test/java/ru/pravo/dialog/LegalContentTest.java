@@ -2,6 +2,7 @@ package ru.pravo.dialog;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -52,6 +53,14 @@ class LegalContentTest {
         send("Начать", null);
         assertThat(send("Начать бизнес", null).text()).startsWith("Не разобрал вопрос.");
         assertThat(state.page()).isEqualTo(Dialog.Page.ASK);
+    }
+
+    @Test
+    void blocksNamesAndAddressesBeforeSearchingMaterials() {
+        for (String message : List.of("Иван Примеров работал без договора", "Я работаю на ул. Тестовая 15")) {
+            assertThat(send(message, null).text()).contains("Переформулируй вопрос без имени");
+        }
+        verifyNoInteractions(knowledge);
     }
 
     @Test

@@ -47,12 +47,12 @@ final class Input {
         return PERSONAL.matcher(text).find();
     }
 
-    static boolean privateForClassification(String text) {
+    static boolean privateText(String text) {
         return personal(text) || NAME.matcher(text).find() || ADDRESS.matcher(text).find();
     }
 
     static String classificationText(String text) {
-        if (text.length() > 500 || privateForClassification(text)) {
+        if (text.length() > 500 || privateText(text)) {
             return "";
         }
         return WORD.matcher(ru.pravo.knowledge.Knowledge.normalize(text)).results()

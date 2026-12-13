@@ -301,7 +301,7 @@ public class Dialog {
                 return material(state, bundle, matches, danger.getFirst(), View.DANGER, true, List.of(), List.of());
             }
         }
-        if (Input.personal(text)) {
+        if (Input.personal(text) || Input.privateText(original)) {
             return plan(state.move(ASK), View.PRIVATE, "unknown", null, List.of(), List.of(), true);
         }
         if (Input.outside(text)) {
@@ -311,13 +311,8 @@ public class Dialog {
         Integer age = mentionedAge == null ? state.age : mentionedAge;
         var result = knowledge.search(text, age);
         State context = state.context(ASK, age, null, List.of(), state.misses);
-        if (canClassify && !result.exactTopic()) {
-            if (Input.privateForClassification(original)) {
-                return plan(context, View.PRIVATE, "unknown", null, List.of(), List.of(), true);
-            }
-            if (!Input.classificationText(original).isBlank()) {
-                return new Plan(context, View.CLASSIFY_TOPIC, null, result.bundle().version(), List.of(), List.of(), true, null);
-            }
+        if (canClassify && !result.exactTopic() && !Input.classificationText(original).isBlank()) {
+            return new Plan(context, View.CLASSIFY_TOPIC, null, result.bundle().version(), List.of(), List.of(), true, null);
         }
         if (result.ageTopic() != null) {
             return plan(state.context(AGE, null, result.ageTopic(), List.of(), 0), View.AGE_PROMPT,
