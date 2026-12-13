@@ -19,6 +19,7 @@ import ru.pravo.reporting.Visits;
 import ru.pravo.vk.Reply;
 import ru.pravo.vk.Reply.Button;
 import ru.pravo.vk.VkMessage;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -58,8 +59,6 @@ public class Dialog {
             Map.entry("menu", HOME), Map.entry("more", MORE), Map.entry("rights", RIGHTS), Map.entry("risks", RISKS),
             Map.entry("responsibility", RESPONSIBILITY), Map.entry("employer", EMPLOYER), Map.entry("ask", ASK),
             Map.entry("contacts", CONTACTS), Map.entry("help", HELP), Map.entry("quizzes", QUIZZES), Map.entry("first", CONTENT));
-
-    private record ButtonPress(String action, long revision) {}
 
     public enum View {
         WELCOME, MENU, MORE_TOPICS, RIGHTS_MENU, RISKS_MENU, RESPONSIBILITY_MENU, EMPLOYER_CARD, AGE_PROMPT, AGE_AGAIN, VACANCY_PROMPT, VACANCY_TEXT,
@@ -120,21 +119,30 @@ public class Dialog {
     public Plan route(String scope, State state, VkMessage message, Instant now, boolean canClassify) {
         String text = message.text().length() > 3500 ? "" : Knowledge.normalize(message.text());
         String action = COMMANDS.get(text);
-        if (message.payload() != null) {
-            var press = buttonPress(message.payload());
-            if (press == null || press.revision > state.revision) {
+        if (message.payload() != null && !"start".equals(action)) {
+            var payload = buttonPayload(message.payload());
+            if (payload == null) {
                 return unchanged(state, View.STALE);
             }
-            boolean available = buttons(state).stream().anyMatch(button -> button.action().equals(press.action));
-            if (press.revision < state.revision) {
-                Page target = NAVIGATION.get(press.action);
-                if (!available || target == null || target == state.page) {
-                    return unchanged(state, View.SKIP);
+            if (message.text().isBlank() && "start".equals(payload.path("command").asString(""))) {
+                action = "start";
+            } else {
+                String buttonAction = payload.path("a").asString("");
+                long revision = payload.path("r").asLong(-1);
+                if (revision < 0 || revision > state.revision || buttonAction.isBlank()) {
+                    return unchanged(state, View.STALE);
                 }
-            } else if (!available) {
-                return unchanged(state, View.STALE);
+                boolean available = buttons(state).stream().anyMatch(button -> button.action().equals(buttonAction));
+                if (revision < state.revision) {
+                    Page target = NAVIGATION.get(buttonAction);
+                    if (!available || target == null || target == state.page) {
+                        return unchanged(state, View.SKIP);
+                    }
+                } else if (!available) {
+                    return unchanged(state, View.STALE);
+                }
+                action = buttonAction;
             }
-            action = press.action;
         }
         if ("feedback".equals(action)) {
             Long visit = visits.forFeedback(scope).orElse(null);
@@ -400,15 +408,12 @@ public class Dialog {
                 attempt.complete() ? View.SCORE : View.QUESTION);
     }
 
-    private ButtonPress buttonPress(String payload) {
+    private JsonNode buttonPayload(String payload) {
         if (payload.length() > 255) {
             return null;
         }
         try {
-            var node = json.readTree(payload);
-            String action = node.path("a").asString("");
-            long revision = node.path("r").asLong(-1);
-            return revision >= 0 && !action.isBlank() ? new ButtonPress(action, revision) : null;
+            return json.readTree(payload);
         } catch (RuntimeException e) {
             return null;
         }

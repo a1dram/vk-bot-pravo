@@ -30,6 +30,31 @@ class LegalContentTest {
     private Reply reply;
 
     @Test
+    void startButtonWelcomesOnFirstAndRepeatPresses() {
+        String vkStart = "{\"command\":\"start\"}";
+        assertThat(send("Начать", vkStart).text()).startsWith("Привет! Я правовой помощник «Право доступно каждому».")
+                .contains("первой официальной подработкой", Dialog.WARNING).doesNotContain("Эта кнопка недоступна");
+        assertLastRow("Помощь", "Ещё");
+
+        press("ask");
+        assertThat(send("", vkStart).text()).startsWith("Привет!");
+        assertLastRow("Помощь", "Ещё");
+
+        press("ask");
+        assertThat(send("  НАЧАТЬ  ", "{}").text()).startsWith("Привет!");
+        assertLastRow("Помощь", "Ещё");
+    }
+
+    @Test
+    void startCommandMustMatchTheWholeMessage() {
+        when(knowledge.search("начать бизнес", null)).thenReturn(new Knowledge.Search(null, List.of(), null, false));
+
+        send("Начать", null);
+        assertThat(send("Начать бизнес", null).text()).startsWith("Не разобрал вопрос.");
+        assertThat(state.page()).isEqualTo(Dialog.Page.ASK);
+    }
+
+    @Test
     void preservesTheOldQuizFormatAndQuestions() {
         String oldQuiz = """
                 {"version":"legacy","questions":[{"id":"test","text":"Вопрос","options":[
