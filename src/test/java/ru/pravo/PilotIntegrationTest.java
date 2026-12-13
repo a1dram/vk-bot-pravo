@@ -97,7 +97,7 @@ class PilotIntegrationTest {
     @Test
     void followsNavigationAgeSourcesVacancyContactsAndFallback(CapturedOutput logs) throws Exception {
         var chat = new Chat(887700011L);
-        assertThat(chat.say("  НАЧАТЬ ").text()).contains(Dialog.WARNING, "Я правовой помощник «Право доступно каждому»");
+        assertThat(chat.say("  НАЧАТЬ ").text()).contains(Dialog.WARNING, "Я правовой помощник «Право Помогает»");
         assertThat(chat.press("first").text()).contains("трудового договора", "https://");
         assertThat(chat.press("simple").text()).contains("Попроси трудовой договор", "Источник:");
         chat.say("в меню");

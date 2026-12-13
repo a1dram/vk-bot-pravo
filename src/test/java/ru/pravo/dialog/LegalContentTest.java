@@ -32,8 +32,8 @@ class LegalContentTest {
     @Test
     void startButtonWelcomesOnFirstAndRepeatPresses() {
         String vkStart = "{\"command\":\"start\"}";
-        assertThat(send("Начать", vkStart).text()).startsWith("Привет! Я правовой помощник «Право доступно каждому».")
-                .contains("первой официальной подработкой", Dialog.WARNING).doesNotContain("Эта кнопка недоступна");
+        assertThat(send("Начать", vkStart).text()).startsWith("Привет! Я правовой помощник «Право Помогает».")
+                .contains("первой подработкой", "трудовыми правами", Dialog.WARNING).doesNotContain("Эта кнопка недоступна");
         assertLastRow("Помощь", "Ещё");
 
         press("ask");
@@ -107,7 +107,7 @@ class LegalContentTest {
             when(knowledge.version(bundle.version())).thenReturn(bundle);
         }
 
-        assertThat(send("начать", null).text()).contains("Я правовой помощник «Право доступно каждому»", Dialog.WARNING);
+        assertThat(send("начать", null).text()).contains("Я правовой помощник «Право Помогает»", Dialog.WARNING);
         assertLastRow("Помощь", "Ещё");
         assertThat(press("first").buttons()).extracting(Reply.Button::action).containsExactly("simple", "contacts", "back", "menu");
         assertThat(press("simple").buttons()).extracting(Reply.Button::action).containsExactly("contacts", "back", "menu");
@@ -127,7 +127,7 @@ class LegalContentTest {
         assertThat(press("fraud_schemes").text()).contains("ст. 33 и 159 УК РФ", "ст. 272 УК РФ", "13.29.2 КоАП РФ");
         press("back");
         assertThat(press("orphans").text()).contains("ст. 8.1", "№ 474-80", "ст. 47");
-        assertThat(press("menu").text()).contains("Я правовой помощник «Право доступно каждому»");
+        assertThat(press("menu").text()).contains("Я правовой помощник «Право Помогает»");
         assertThat(press("help").text()).contains("Правовая ответственность", "Куда обратиться", "Тестирование");
         assertLastRow("Назад", "В меню");
         assertThat(press("contacts").text()).contains("8 (800) 444-68-34", "info@anpom.ru", "ул. Репина, д. 10",
